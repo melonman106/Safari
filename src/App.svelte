@@ -26,7 +26,7 @@
     saveFavorites,
     savePreferences,
   } from "./lib/preferences.js";
-  import { siteCompatPlugin } from "./lib/site-compat.js";
+  import { siteCompatPlugins } from "./lib/site-compat.js";
 
   const READING_KEY = "safari-proxy:reading-list";
   const wispUrl =
@@ -138,6 +138,7 @@
       if (!ready) bootFailed = true;
     }, 15000);
     window.addEventListener("safari-proxy-blocked", handleProxyBlocked);
+    window.addEventListener("safari-popup-blocked", handlePopupBlocked);
     window.__safariShell = true;
     darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (darkQuery) {
@@ -208,6 +209,7 @@
     clearTimeout(loadTimer);
     clearTimeout(bootTimer);
     window.removeEventListener("safari-proxy-blocked", handleProxyBlocked);
+    window.removeEventListener("safari-popup-blocked", handlePopupBlocked);
     window.removeEventListener("safari-context-menu", handleFrameContextMenu);
     window.removeEventListener("resize", dismissContextMenu);
     window.removeEventListener("blur", dismissContextMenu);
@@ -218,6 +220,10 @@
     }
     window.__safariShell = false;
   });
+
+  function handlePopupBlocked() {
+    showToast("Allow popups to sign in with Google");
+  }
 
   function showToast(message) {
     toastMessage = message;
@@ -1047,7 +1053,7 @@
   bind:ready
   wisp={wispUrl}
   adblock={makeAdblock}
-  plugins={[siteCompatPlugin]}
+  plugins={siteCompatPlugins}
 />
 
 <Tabs

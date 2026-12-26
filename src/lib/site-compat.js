@@ -81,27 +81,44 @@ function isGoogleAuthURL(rawUrl, base) {
   }
 }
 
-const capturedOpen = new WeakMap();
-const patchedWindows = new WeakSet();
+// Keyed by the Scramjet client so a reload gets a fresh entry. A window proxy
+// survives navigation, but each document has its own native window.open and
+// must be patched again.
+const guardStates = new WeakMap();
 
 function captureWindowOpen(context) {
   const win = context?.window;
-  if (!win || capturedOpen.has(win)) return;
+  const client = context?.client;
+  if (!win || !client || guardStates.has(client)) return;
   try {
-    capturedOpen.set(win, {
+    guardStates.set(client, {
       open: win.open,
       protoOpen: win.Window?.prototype?.open,
+      patched: false,
     });
   } catch {
     // A window that does not allow reads keeps its own behavior.
   }
 }
 
+function notifyPopupBlocked(win) {
+  try {
+    const shell = win.top || window;
+    shell.dispatchEvent(new shell.Event("safari-popup-blocked"));
+  } catch {
+    try {
+      window.dispatchEvent(new CustomEvent("safari-popup-blocked"));
+    } catch {
+      // The shell may not be reachable from this frame.
+    }
+  }
+}
+
 function patchWindowOpen(context) {
   const win = context?.window;
-  if (!win || patchedWindows.has(win)) return;
-  const saved = capturedOpen.get(win);
-  if (!saved) return;
+  const client = context?.client;
+  const state = client ? guardStates.get(client) : null;
+  if (!win || !state || state.patched) return;
 
   let base;
   try {
@@ -116,11 +133,17 @@ function patchWindowOpen(context) {
     }
     const guarded = function open(url, target, features) {
       if (isGoogleAuthURL(url, base)) {
+        // Google's popup must stay a real popup so it keeps window.opener.
+        // Return null if it cannot open, so Google reports the failure instead
+        // of loading a tab that cannot finish sign-in.
+        let popup = null;
         try {
-          return popupOpen.apply(this, arguments);
+          popup = popupOpen.apply(this, arguments);
         } catch {
-          // If the popup cannot open, use the normal in-app tab handler.
+          popup = null;
         }
+        if (!popup) notifyPopupBlocked(win);
+        return popup;
       }
       return blockedOpen.apply(this, arguments);
     };
@@ -141,11 +164,15 @@ function patchWindowOpen(context) {
     }
   };
 
-  guardOpen(win, win.open, saved.open);
+  guardOpen(win, win.open, state.open);
   if (win.Window?.prototype) {
-    guardOpen(win.Window.prototype, win.Window.prototype.open, saved.protoOpen);
+    guardOpen(
+      win.Window.prototype,
+      win.Window.prototype.open,
+      state.protoOpen || state.open,
+    );
   }
-  patchedWindows.add(win);
+  state.patched = true;
 }
 
 // Forward right-clicks inside proxied pages to the browser shell so it can
@@ -344,6 +371,17 @@ function installContextMenu(context) {
   addFrameListener(win, context.client, "contextmenu", handler, false);
 }
 
+export const popupCapturePlugin = {
+  name: "safari-popup-capture",
+  dependencies: [],
+  install(frame, plugin) {
+    // Save Scramjet's popup-capable window.open before ChemicalJS replaces it.
+    plugin.tap(frame.hooks.init.post, captureWindowOpen, {
+      before: ["chemical-window-open"],
+    });
+  },
+};
+
 export const siteCompatPlugin = {
   name: "safari-site-compat",
   dependencies: [],
@@ -360,16 +398,14 @@ export const siteCompatPlugin = {
       });
     }
 
-    // Capture Scramjet's popup-capable window.open before ChemicalJS replaces
-    // it, then let Google sign-in URLs use it again. Other popups keep opening
-    // as Safari tabs. User plugins register after ChemicalJS's own init hooks,
-    // so the patch already runs after `chemical-window-open`. Do not name that
-    // plugin in both taps: both taps share one plugin name, and a before/after
-    // pair would make a dependency loop that drops the whole hook list.
-    plugin.tap(frame.hooks.init.post, captureWindowOpen, {
-      before: ["chemical-window-open"],
+    // Run after ChemicalJS's in-app tab handler so Google sign-in URLs use the
+    // saved popup window.open again. Other popups keep opening as Safari tabs.
+    plugin.tap(frame.hooks.init.post, patchWindowOpen, {
+      after: ["chemical-window-open"],
     });
-    plugin.tap(frame.hooks.init.post, patchWindowOpen);
     plugin.tap(frame.hooks.init.post, installContextMenu);
   },
 };
+
+// Keep both plugins together: their order is what makes the popup guard work.
+export const siteCompatPlugins = [popupCapturePlugin, siteCompatPlugin];
