@@ -1,0 +1,28 @@
+{
+  "name": "safari-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Safari-style web proxy built with ChemicalJS.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "preview:worker": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@cryosleep/wisp": "^0.1.2",
+    "chemicaljs": "3.4.0",
+    "svelte": "^5.56.1"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "vite": "^8.4.4",
+    "wrangler": "^4.177.0"
+  }
+}
