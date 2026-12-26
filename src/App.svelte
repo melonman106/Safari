@@ -70,6 +70,9 @@
   let loadTimer;
   let bootTimer;
   let lastActiveId = "";
+  let pendingTarget = "";
+  let lastFrameLoadAt = 0;
+  let navError = $state(null);
 
   let activeTab = $derived(tabs?.getActiveTab() ?? null);
   let activeId = $derived(activeTab?.id ?? "");
@@ -110,6 +113,10 @@
     if (activeId !== lastActiveId) {
       lastActiveId = activeId;
       stopLoading();
+      navError = null;
+      pendingTarget = activeUrl;
+      lastFrameLoadAt = 0;
+      if (iframeFailure(activeIframe())) failNavigation();
     }
   });
 
@@ -161,29 +168,177 @@
     loading = false;
   }
 
-  function handleTabChange(url, tab) {
-    if (tab?.id && tab.id !== activeId) return;
-    closeTransient();
-    clearTimeout(loadTimer);
-    if (url) {
-      loading = true;
-      loadTimer = setTimeout(() => {
-        loading = false;
-      }, 9000);
-    } else {
-      loading = false;
+  const IFRAME_ERROR_PATTERN =
+    /this site can[’']t be reached|might be temporarily down|it may have moved permanently|err_(?:connection|name|internet|address|timed|empty|ssl|proxy|cert|http2|quic|dns)/i;
+
+  function activeIframe() {
+    if (!activeId) return null;
+    return document.getElementById(`chemical-panel-${activeId}`)?.querySelector("iframe") ?? null;
+  }
+
+  function iframeFailure(iframe) {
+    if (!iframe) return false;
+    const src = iframe.getAttribute("src") || "";
+    if (!src || src === "about:blank") return false;
+    try {
+      const doc = iframe.contentDocument;
+      if (!doc || !doc.body) return true;
+      const text = (doc.body.innerText || "").replace(/\s+/g, " ").trim();
+      return text.length < 1200 && IFRAME_ERROR_PATTERN.test(text);
+    } catch {
+      return true;
     }
   }
 
+  function targetFromProxySrc(src) {
+    try {
+      const path = new URL(src, location.origin).pathname;
+      const match = path.match(/\/~\/sj\/[^/]+\/[^/]+\/(.+)$/);
+      if (!match) return "";
+      try {
+        return decodeURIComponent(match[1]);
+      } catch {
+        return match[1];
+      }
+    } catch {
+      return "";
+    }
+  }
+
+  function displayTarget(target) {
+    const value = String(target || "").trim();
+    if (!value) return "this page";
+    try {
+      if (/^https?:\/\//i.test(value)) {
+        const url = new URL(value);
+        const label = `${url.host}${url.pathname === "/" ? "" : url.pathname}${url.search}`;
+        return label.length > 96 ? `${label.slice(0, 93)}…` : label;
+      }
+    } catch {
+      // Show the raw text when it is not a complete URL.
+    }
+    return value.length > 96 ? `${value.slice(0, 93)}…` : value;
+  }
+
+  function startLoading() {
+    loading = true;
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(() => {
+      if (loading && iframeFailure(activeIframe())) failNavigation();
+      else stopLoading();
+    }, 12000);
+  }
+
+  function failNavigation() {
+    const iframe = activeIframe();
+    const failingSrc = iframe?.getAttribute("src") || "";
+    const target = targetFromProxySrc(failingSrc) || pendingTarget || activeUrl;
+    if (!target) return;
+    stopLoading();
+    navError = { target, display: displayTarget(target) };
+  }
+
+  function handleTabChange(url, tab) {
+    if (tab?.id && tab.id !== activeId) return;
+    closeTransient();
+    if (!url) {
+      pendingTarget = "";
+      navError = null;
+      stopLoading();
+      return;
+    }
+    if (navError && (url === navError.target || url === pendingTarget)) {
+      stopLoading();
+      return;
+    }
+    pendingTarget = url;
+    navError = null;
+    if (performance.now() - lastFrameLoadAt < 2000) {
+      stopLoading();
+      return;
+    }
+    if (!loading) startLoading();
+  }
+
   function handleFrameLoad(event) {
-    const panel = event?.currentTarget?.closest?.('[role="tabpanel"]');
-    if (panel?.id === `chemical-panel-${activeId}`) stopLoading();
+    const iframe = event?.currentTarget;
+    const panel = iframe?.closest?.('[role="tabpanel"]');
+    if (!panel || panel.id !== `chemical-panel-${activeId}`) return;
+    lastFrameLoadAt = performance.now();
+    if (iframeFailure(iframe)) {
+      failNavigation();
+      return;
+    }
+    navError = null;
+    stopLoading();
   }
 
   function navigate(url) {
     if (!url) return;
     closeTransient();
+    pendingTarget = url;
+    navError = null;
+    startLoading();
     tabs?.go(url);
+  }
+
+  function goBack() {
+    if (!tabs?.canBack()) return;
+    navError = null;
+    pendingTarget = "";
+    startLoading();
+    tabs.back();
+  }
+
+  function goForward() {
+    if (!tabs?.canForward()) return;
+    navError = null;
+    pendingTarget = "";
+    startLoading();
+    tabs.forward();
+  }
+
+  function reloadPage() {
+    if (navError) {
+      retryNavigation();
+      return;
+    }
+    if (!activeUrl) return;
+    pendingTarget = activeUrl;
+    startLoading();
+    tabs?.reload();
+  }
+
+  function retryNavigation() {
+    const target = navError?.target || pendingTarget || activeUrl;
+    navError = null;
+    if (!target) {
+      window.location.reload();
+      return;
+    }
+    pendingTarget = target;
+    startLoading();
+    tabs?.go(target);
+  }
+
+  function searchFromError() {
+    const target = navError?.target || pendingTarget || activeUrl || "web";
+    let query = target;
+    try {
+      if (/^https?:\/\//i.test(target)) {
+        const url = new URL(target);
+        if (/(^|\.)duckduckgo\.com$/i.test(url.hostname) && url.searchParams.get("q")) {
+          query = url.searchParams.get("q");
+        }
+      }
+    } catch {
+      // Keep the raw target as the search query.
+    }
+    const next = `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
+    navError = null;
+    pendingTarget = next;
+    startLoading();
+    tabs?.go(next);
   }
 
   function openNewTab() {
@@ -529,7 +684,7 @@
             <button
               type="button"
               class="tool-icon"
-              onclick={() => tabs?.back()}
+              onclick={goBack}
               disabled={!tabs?.canBack()}
               aria-label="Back"
               title="Back"
@@ -539,7 +694,7 @@
             <button
               type="button"
               class="tool-icon"
-              onclick={() => tabs?.forward()}
+              onclick={goForward}
               disabled={!tabs?.canForward()}
               aria-label="Forward"
               title="Forward"
@@ -576,6 +731,14 @@
               onblur={() => {
                 addressFocused = false;
               }}
+              onkeydown={(event) => {
+                if (event.key !== "Enter" || event.isComposing) return;
+                const value = String(event.currentTarget.value || "").trim();
+                if (!value) return;
+                pendingTarget = value;
+                navError = null;
+                startLoading();
+              }}
             />
 
             <Autocomplete
@@ -589,8 +752,8 @@
             <button
               type="button"
               class="reload-button"
-              onclick={() => tabs?.reload()}
-              disabled={!activeUrl}
+              onclick={reloadPage}
+              disabled={!activeUrl && !navError}
               aria-label="Reload page"
               title="Reload page"
             >
@@ -814,6 +977,29 @@
     <main class="workspace">
       <div class="viewport">
         <TabFrame class="frames" onload={handleFrameLoad} />
+
+        {#if navError}
+          <div class="nav-error" role="alert">
+            <div class="nav-error-inner">
+              <div class="nav-error-icon">
+                <Icon name="compass" size={34} stroke={1.5} />
+              </div>
+              <h2>Safari Can’t Open the Page</h2>
+              <p class="nav-error-text">
+                Safari can’t open the page “{navError.display}” because the server stopped
+                responding or the address is not reachable.
+              </p>
+              <div class="nav-error-actions">
+                <button type="button" class="nav-error-button primary" onclick={retryNavigation}>
+                  Try Again
+                </button>
+                <button type="button" class="nav-error-button" onclick={searchFromError}>
+                  Search the Web
+                </button>
+              </div>
+            </div>
+          </div>
+        {/if}
 
         {#if showStart}
           <StartPage
