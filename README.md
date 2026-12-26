@@ -95,9 +95,18 @@ For full raw-socket browsing support, run `npm start` on a Node host, or set
 
 ## Limits
 
-**Google sign-in:** Google blocks OAuth sign-in from proxied pages. Signing in
-to Google, and "Sign in with Google" buttons on other sites, will not work
-reliably through the proxy. This app does not create local or fake accounts.
+**Sites that block Cloudflare Workers:** Some sites reject requests that come
+from a Cloudflare Worker. Discord is one example: it answers the Worker with
+`400 Bad Worker Origin`. When a site replies like this, Safari shows a message
+with an **Open Directly** button instead of a white page. Discord's scripts do
+not load on the Worker deploy. Local `npm run dev` does not send the Worker
+header, so Discord can load there.
+
+**Google sign-in:** Google checks the page origin and browser during sign-in.
+The proxy turns off the browser's FedCM sign-in path in pages and keeps
+Google's sign-in popup open with its opener, so the Google sign-in page loads
+through the proxy. Google can still stop the sign-in with a CAPTCHA or a risk
+message. This app does not create local or fake accounts.
 
 Search uses DuckDuckGo because Google blocks automated proxy searches.
 Autocomplete sends no keystrokes to Google or any other search service.

@@ -22,6 +22,9 @@ const RESPONSE_SKIP = new Set([
   "content-encoding",
   "content-length",
 ]);
+// Some sites (Discord, for one) answer Worker subrequests with this 400.
+const WORKER_BLOCK_PATTERN = /^\s*bad worker origin\s*$/i;
+const BLOCK_BODY_LIMIT = 512;
 
 function isWispPath(pathname) {
   return pathname === "/wisp" || pathname.startsWith("/wisp/");
@@ -171,6 +174,28 @@ async function handleFetchRelay(request, url, env) {
     return relayError("Could not reach this website.");
   }
 
+  // A few sites reject requests that come from a Cloudflare Worker. Read back
+  // small plain-text errors so the browser can show a useful message instead
+  // of a blank page when the site's scripts are blocked this way.
+  let relayBody = upstream.body;
+  let blocked = null;
+  if (upstream.status >= 400 && upstream.status < 500) {
+    const type = (upstream.headers.get("content-type") || "").toLowerCase();
+    const lengthHeader = upstream.headers.get("content-length");
+    const length = lengthHeader === null ? 0 : Number(lengthHeader);
+    if (type.startsWith("text/plain") && Number.isFinite(length) && length <= BLOCK_BODY_LIMIT) {
+      try {
+        const text = await upstream.text();
+        relayBody = text;
+        if (text.length <= BLOCK_BODY_LIMIT && WORKER_BLOCK_PATTERN.test(text)) {
+          blocked = "worker";
+        }
+      } catch {
+        relayBody = null;
+      }
+    }
+  }
+
   const rawHeaders = [];
   for (const [key, value] of upstream.headers) {
     const lower = key.toLowerCase();
@@ -192,18 +217,18 @@ async function handleFetchRelay(request, url, env) {
 
   let encoded;
   try {
-    encoded = encodeBase64Url(
-      JSON.stringify({
-        status: upstream.status,
-        statusText: upstream.statusText,
-        headers: rawHeaders,
-      }),
-    );
+    const metadata = {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: rawHeaders,
+    };
+    if (blocked) metadata.blocked = blocked;
+    encoded = encodeBase64Url(JSON.stringify(metadata));
   } catch {
     return relayError("The website sent too much data.", 502);
   }
 
-  return new Response(upstream.body, {
+  return new Response(relayBody, {
     status: 200,
     headers: {
       ...relayHeaders(),
