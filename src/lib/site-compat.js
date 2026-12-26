@@ -148,6 +148,202 @@ function patchWindowOpen(context) {
   patchedWindows.add(win);
 }
 
+// Forward right-clicks inside proxied pages to the browser shell so it can
+// show its own menu. Text fields keep the browser's native edit menu.
+const contextWindows = new WeakSet();
+
+function addFrameListener(win, client, type, handler, capture) {
+  try {
+    if (client?.native?.EventTarget) {
+      const target = new client.native.EventTarget(win);
+      target.addEventListener(type, handler, capture);
+      return;
+    }
+  } catch {
+    // Fall back to the window's own listener below.
+  }
+  try {
+    win.addEventListener(type, handler, capture);
+  } catch {
+    // The frame does not allow listeners.
+  }
+}
+
+function eventTargetElement(event) {
+  const raw = event?.target;
+  if (!raw) return null;
+  if (raw.nodeType === 3) return raw.parentElement;
+  return raw.nodeType === 1 ? raw : null;
+}
+
+function isEditableTarget(target) {
+  if (!target || typeof target.closest !== "function") return false;
+  if (target.isContentEditable) return true;
+  return Boolean(
+    target.closest(
+      "input, textarea, select, [contenteditable=''], [contenteditable='true'], [contenteditable='plaintext-only']",
+    ),
+  );
+}
+
+function realWebUrl(client, raw) {
+  if (!raw) return "";
+  let value = String(raw);
+  try {
+    if (typeof client?.unrewriteUrl === "function") {
+      value = client.unrewriteUrl(value);
+    }
+  } catch {
+    // Keep the raw address when it cannot be decoded.
+  }
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
+function installContextMenu(context) {
+  const win = context?.window;
+  if (!win || contextWindows.has(win)) return;
+  contextWindows.add(win);
+
+  // Some browsers clear the text selection on right-click before the
+  // contextmenu event fires. Keep a copy taken at mousedown when the click
+  // lands inside the selected text.
+  let pendingSelection = "";
+  let pendingTarget = null;
+
+  const rememberSelection = (event) => {
+    pendingSelection = "";
+    pendingTarget = null;
+    if (event?.button !== 2) return;
+    try {
+      const selection = win.getSelection?.();
+      const text = String(selection?.toString?.() || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 140);
+      if (!text) return;
+      const target = eventTargetElement(event);
+      const anchor = selection.anchorNode;
+      if (!target || !anchor) return;
+      const anchorElement = anchor.nodeType === 1 ? anchor : anchor.parentElement;
+      if (target.contains(anchor) || (anchorElement && target.contains(anchorElement))) {
+        pendingSelection = text;
+        pendingTarget = target;
+        setTimeout(() => {
+          if (pendingTarget === target) {
+            pendingSelection = "";
+            pendingTarget = null;
+          }
+        }, 1000);
+      }
+    } catch {
+      pendingSelection = "";
+      pendingTarget = null;
+    }
+  };
+
+  const handler = (event) => {
+    try {
+      if (event.defaultPrevented) return;
+      // Only take over when the page runs inside the Safari shell.
+      if (typeof window === "undefined" || !window.__safariShell) return;
+      const target = eventTargetElement(event);
+      if (isEditableTarget(target)) return;
+
+      let link = "";
+      const anchor = target?.closest?.("a[href]");
+      if (anchor) {
+        link =
+          realWebUrl(context.client, anchor.href) ||
+          realWebUrl(context.client, anchor.getAttribute("href"));
+      }
+
+      let image = "";
+      const img = target?.closest?.("img");
+      if (img) {
+        image = realWebUrl(
+          context.client,
+          img.currentSrc || img.src || img.getAttribute("src") || "",
+        );
+      }
+
+      let selection = "";
+      try {
+        selection = String(win.getSelection?.()?.toString?.() || "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 140);
+      } catch {
+        selection = "";
+      }
+      if (
+        !selection &&
+        pendingSelection &&
+        pendingTarget &&
+        target &&
+        (pendingTarget === target ||
+          pendingTarget.contains(target) ||
+          target.contains(pendingTarget))
+      ) {
+        selection = pendingSelection;
+      }
+      pendingSelection = "";
+      pendingTarget = null;
+
+      // The event's coordinates are relative to its frame. Add the offset of
+      // every frame up to the browser shell so the menu opens at the pointer.
+      let x = Number(event.clientX) || 0;
+      let y = Number(event.clientY) || 0;
+      let cursor = win;
+      let guard = 0;
+      while (cursor && cursor !== window && guard < 12) {
+        let frameElement = null;
+        try {
+          frameElement = cursor.frameElement;
+        } catch {
+          frameElement = null;
+        }
+        if (!frameElement) break;
+        let rect;
+        try {
+          rect = frameElement.getBoundingClientRect();
+        } catch {
+          break;
+        }
+        x += rect.left;
+        y += rect.top;
+        let parent = null;
+        try {
+          parent = cursor.parent;
+        } catch {
+          parent = null;
+        }
+        if (!parent || parent === cursor) break;
+        cursor = parent;
+        guard += 1;
+      }
+
+      event.preventDefault();
+      const EventType = window.CustomEvent;
+      window.dispatchEvent(
+        new EventType("safari-context-menu", {
+          detail: { x, y, link, image, selection },
+        }),
+      );
+    } catch {
+      // Leave the native browser menu when anything goes wrong.
+    }
+  };
+
+  addFrameListener(win, context.client, "mousedown", rememberSelection, true);
+  addFrameListener(win, context.client, "contextmenu", handler, false);
+}
+
 export const siteCompatPlugin = {
   name: "safari-site-compat",
   dependencies: [],
@@ -174,5 +370,6 @@ export const siteCompatPlugin = {
       before: ["chemical-window-open"],
     });
     plugin.tap(frame.hooks.init.post, patchWindowOpen);
+    plugin.tap(frame.hooks.init.post, installContextMenu);
   },
 };

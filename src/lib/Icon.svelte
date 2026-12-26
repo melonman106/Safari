@@ -86,5 +86,35 @@
     />
   {:else if name === "trash"}
     <path d="M4.5 7h15M9.5 7V4.75h5V7M6.75 7l.8 12.25h8.9L17.25 7M10 10.5V16M14 10.5V16" />
+  {:else if name === "settings"}
+    <path d="M4 7h8.5M17.5 7H20M4 12h3.5M12.5 12H20M4 17h10.5M19.5 17H20" />
+    <circle cx="15" cy="7" r="2.2" />
+    <circle cx="10" cy="12" r="2.2" />
+    <circle cx="17" cy="17" r="2.2" />
+  {:else if name === "pencil"}
+    <path d="M4 20l1-4.2L16.6 4.2a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.2 19 4 20Z" />
+    <path d="m14.8 6 3.2 3.2" />
+  {:else if name === "image"}
+    <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+    <circle cx="8.6" cy="9.4" r="1.5" />
+    <path d="m4.5 17.2 4.7-4.7 3.6 3.3 2.7-2.4 4 3.8" />
+  {:else if name === "sun"}
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2.8v2.2M12 19v2.2M4.95 4.95l1.55 1.55M17.5 17.5l1.55 1.55M2.8 12H5M19 12h2.2M4.95 19.05l1.55-1.55M17.5 6.5l1.55-1.55" />
+  {:else if name === "moon"}
+    <path d="M19.6 14.7A8 8 0 0 1 9.3 4.4a8 8 0 1 0 10.3 10.3Z" />
+  {:else if name === "monitor"}
+    <rect x="3.5" y="4.5" width="17" height="11.5" rx="2.5" />
+    <path d="M9 20h6M12 16v4" />
+  {:else if name === "up"}
+    <path d="m6.5 14.5 5.5-5.5 5.5 5.5" />
+  {:else if name === "down"}
+    <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+  {:else if name === "search"}
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m16 16 4.2 4.2" />
+  {:else if name === "upload"}
+    <path d="M12 15V4.5M8.4 8 12 4.4 15.6 8" />
+    <path d="M5 14.75v3.5A2.25 2.25 0 0 0 7.25 20.5h9.5A2.25 2.25 0 0 0 19 18.25v-3.5" />
   {/if}
 </svg>

@@ -9,6 +9,21 @@
       content="A fast, private web proxy with a Safari-style browser interface."
     />
     <title>Safari</title>
+    <script>
+      (function () {
+        try {
+          var raw = JSON.parse(localStorage.getItem("safari-proxy:preferences") || "null");
+          var theme = raw && raw.theme;
+          var dark =
+            theme === "dark" ||
+            ((theme === "system" || !theme) &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+          document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        } catch (error) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
