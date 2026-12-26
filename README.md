@@ -34,6 +34,57 @@ npm start
 
 Set `PORT` to change the port used by `npm start`.
 
+## Run on a Chromebook
+
+Do not open `index.html` directly from the Files app. A `file://` page cannot start
+the proxy tunnel or the service worker. The app needs a local web server.
+
+A Chromebook with the Linux development environment can run the proxy locally.
+Local runs do not use Cloudflare Workers, so sites that block Worker requests,
+such as Discord, can load there. You need at least 3 GB of free space, an
+internet connection, and Node.js 22.12 or newer.
+
+1. Open **Settings → About ChromeOS → Developers → Linux development environment**
+   and select **Turn on**. Follow the steps to set up the Linux terminal.
+2. Open the Linux terminal and install Node.js 22 and `unzip`:
+
+   ```shell
+   sudo apt update
+   sudo apt install -y curl unzip
+   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+   sudo apt install -y nodejs
+   node -v
+   ```
+
+   `node -v` must show `v22.12.0` or newer.
+3. Download the project ZIP and move it into the **Linux files** folder, or clone
+   the repository in the Linux terminal. Extract the ZIP and open the project
+   folder:
+
+   ```shell
+   cd ~
+   unzip safari-proxy.zip
+   cd safari-proxy
+   ```
+
+   The ZIP contains a folder named `safari-proxy`. If you use a different ZIP or
+   `git clone`, use that folder name in place of `safari-proxy`.
+4. Install the packages and start the local proxy:
+
+   ```shell
+   npm install
+   npm run dev
+   ```
+5. Open `http://localhost:3000` in Chrome.
+
+Keep the Linux terminal open while you use the proxy. Press `Ctrl+C` in the
+terminal to stop it. To start it again later, run
+`cd ~/safari-proxy && npm run dev`.
+
+If your Chromebook does not support Linux, you cannot run the proxy locally. Use
+**Open Directly** for blocked sites, or run `npm install`, `npm run build`, and
+`npm start` on a Node host outside Cloudflare.
+
 ## Deploy on Cloudflare
 
 The repo is set up as one Cloudflare Worker. It serves the built site and two
