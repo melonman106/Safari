@@ -6,7 +6,7 @@ It uses Scramjet and the Chemical tab system, wrapped in a macOS Safari-style in
 ## Features
 
 - Real proxied browsing in tabs, with back, forward, reload, and search
-- Safari-style toolbar and start page with Favorites, Privacy Report, and Reading List
+- Safari-style toolbar, error page with Try Again and Search the Web, and start page with Favorites, Privacy Report, and Reading List
 - Sidebar with Favorites and History
 - Tab Overview with tab cards, close buttons, and a New Tab tile
 - Share menu with Copy Link, Reading List, and Open in New Tab
@@ -36,8 +36,17 @@ Set `PORT` to change the port used by `npm start`.
 
 ## Deploy on Cloudflare
 
-The repo is set up as one Cloudflare Worker. It serves the built site and a Wisp
-WebSocket tunnel at `/wisp/`, which the proxy needs to reach websites.
+The repo is set up as one Cloudflare Worker. It serves the built site and two
+same-origin proxy relays:
+
+- `/__safari/fetch` sends HTTP(S) requests through the Worker `fetch()` API.
+- `/__safari/ws` bridges WebSocket connections.
+
+Cloudflare Workers cannot open raw TCP sockets to Cloudflare IP ranges. The app
+checks for `/__safari/fetch` at startup and uses the Worker relays when they are
+available. Local Vite development, `npm start`, and static Pages sites fall back
+to the stock Epoxy/Wisp transport, and the Worker also serves a Wisp tunnel at
+`/wisp/` for that fallback.
 
 **Deploy from the command line:**
 
@@ -58,38 +67,46 @@ connect this GitHub repo. Use these settings:
 - Deploy command: `npx wrangler deploy`
 
 The Worker reads `wrangler.jsonc`. Static files come from `dist/`, and the Worker
-script in `worker/index.js` handles `/wisp/`.
+script in `worker/index.js` handles `/__safari/*` and `/wisp/`.
 
 **Cloudflare Pages:** a Pages site only serves the static files from `dist/`. It
-does not run the tunnel. To use Pages, deploy this Worker (or another Wisp
-server) and set `VITE_WISP_URL` to its URL, for example
+does not run the relays or the Wisp tunnel. To use Pages, deploy this Worker (or
+another Wisp server) and set `VITE_WISP_URL` to its Wisp URL, for example
 `wss://safari-proxy.example.workers.dev/wisp/`. `VITE_WISP_URL` is a build-time
 variable. Set it in the Pages build settings, not in a committed file. If a
 separate Worker serves the tunnel for a Pages site, set the `ALLOWED_ORIGINS`
 variable on that Worker to the Pages origin, for example
 `https://safari.pages.dev`.
 
-**Tunnel limits:**
+**Relay and tunnel limits:**
 
-- The Worker relay allows only web ports 80, 443, 8080, and 8443.
-- The relay requires an `Origin` from the same site, or one listed in
-  `ALLOWED_ORIGINS`. It blocks loopback, private, and local host names.
-- A Worker cannot open UDP connections. It allows up to 64 streams per
-  connection.
-- The Workers free plan allows 6 outbound sockets at once per request. Some
-  sites may fail to load through the Worker tunnel.
+- The relays and the Wisp tunnel allow only web ports 80, 443, 8080, and 8443.
+- Relay requests and WebSocket connections require an `Origin` from the same
+  site, or one listed in `ALLOWED_ORIGINS`. They block loopback, private, and
+  local host names.
+- The HTTP relay uses Worker `fetch()`, so ordinary pages, cookies, redirects,
+  forms, and uploads work. A Worker cannot open UDP connections.
+- The Wisp tunnel uses raw TCP sockets. Cloudflare blocks those sockets to
+  Cloudflare IP ranges, so the tunnel cannot reach every site when it runs on
+  Cloudflare. The Workers free plan also limits simultaneous outbound sockets.
 
-For full browsing support, run `npm start` on a Node host, or set
+For full raw-socket browsing support, run `npm start` on a Node host, or set
 `VITE_WISP_URL` to a Wisp server outside Cloudflare.
+
+## Limits
+
+**Google sign-in:** Google blocks OAuth sign-in from proxied pages. Signing in
+to Google, and "Sign in with Google" buttons on other sites, will not work
+reliably through the proxy. This app does not create local or fake accounts.
+
+Search uses DuckDuckGo because Google blocks automated proxy searches.
+Autocomplete sends no keystrokes to Google or any other search service.
 
 ## Stack
 
 - [ChemicalJS](https://github.com/chemicaljs/chemical) 3.4
 - Svelte 5 and Vite
 - [@cryosleep/wisp](https://cryosleep.dev/docs/wisp/) for the Cloudflare Workers tunnel
-
-Search uses DuckDuckGo because Google blocks automated proxy searches. Autocomplete
-sends no keystrokes to Google or any other search service.
 
 ## Licenses
 

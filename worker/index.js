@@ -3,6 +3,25 @@ import { handle as handleWisp } from "@cryosleep/wisp/workers";
 
 // The web proxy needs standard web ports. Other services are not relayed.
 const WEB_PORTS = new Set([80, 443, 8080, 8443]);
+const FETCH_PATH = "/__safari/fetch";
+const WS_PATH = "/__safari/ws";
+const RELAY_VERSION = "fetch-v1";
+const HOP_BY_HOP = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+const RESPONSE_SKIP = new Set([
+  ...HOP_BY_HOP,
+  "content-encoding",
+  "content-length",
+]);
 
 function isWispPath(pathname) {
   return pathname === "/wisp" || pathname.startsWith("/wisp/");
@@ -23,11 +42,7 @@ function normalizeHost(host) {
   return String(host).toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
 }
 
-function targetAllowed(target) {
-  if (target.type !== "tcp") return false;
-  if (!WEB_PORTS.has(target.port)) return false;
-
-  const host = normalizeHost(target.host);
+function hostAllowed(host) {
   if (!host) return false;
   if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) {
     return false;
@@ -36,10 +51,374 @@ function targetAllowed(target) {
   return isPublic(host) !== false;
 }
 
+function targetAllowed(target) {
+  if (target.type !== "tcp") return false;
+  if (!WEB_PORTS.has(target.port)) return false;
+  return hostAllowed(normalizeHost(target.host));
+}
+
+function webUrlAllowed(rawUrl) {
+  let target;
+  try {
+    target = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+  if (target.username || target.password) return null;
+  const port = target.port ? Number(target.port) : target.protocol === "https:" ? 443 : 80;
+  if (!WEB_PORTS.has(port)) return null;
+  if (!hostAllowed(normalizeHost(target.hostname))) return null;
+  return target;
+}
+
+function encodeBase64Url(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeBase64Url(value) {
+  const base64 = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function relayHeaders() {
+  return {
+    "x-safari-relay": RELAY_VERSION,
+    "cache-control": "no-store",
+  };
+}
+
+function relayError(message, status = 502) {
+  return new Response(message, {
+    status,
+    headers: {
+      ...relayHeaders(),
+      "content-type": "text/plain; charset=utf-8",
+    },
+  });
+}
+
+async function handleFetchRelay(request, url, env) {
+  if (request.method === "GET") {
+    return new Response("Safari fetch relay\n", {
+      headers: { ...relayHeaders(), "content-type": "text/plain; charset=utf-8" },
+    });
+  }
+  if (request.method !== "POST" || request.headers.get("x-safari-proxy") !== RELAY_VERSION) {
+    return relayError("Forbidden", 403);
+  }
+  if (!originAllowed(request, url, env)) {
+    return relayError("Forbidden", 403);
+  }
+
+  let meta;
+  try {
+    meta = JSON.parse(decodeBase64Url(request.headers.get("x-safari-request")));
+  } catch {
+    return relayError("Invalid request.", 400);
+  }
+  if (!meta || typeof meta.url !== "string") return relayError("Invalid request.", 400);
+  const target = webUrlAllowed(meta.url);
+  if (!target) return relayError("This address is not allowed.", 403);
+
+  const method = String(meta.method || "GET").toUpperCase();
+  const upstreamHeaders = new Headers();
+  for (const pair of Array.isArray(meta.headers) ? meta.headers : []) {
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    const name = String(pair[0]);
+    const key = name.toLowerCase();
+    if (
+      !key ||
+      HOP_BY_HOP.has(key) ||
+      key === "host" ||
+      key === "content-length" ||
+      key === "accept-encoding"
+    ) {
+      continue;
+    }
+    try {
+      upstreamHeaders.append(name, String(pair[1]));
+    } catch {
+      // Ignore header names or values that the runtime will not accept.
+    }
+  }
+
+  const hasBody = method !== "GET" && method !== "HEAD";
+  let body;
+  if (hasBody) {
+    const buffer = await request.arrayBuffer();
+    body = buffer.byteLength ? buffer : undefined;
+  }
+
+  let upstream;
+  try {
+    upstream = await fetch(target.href, {
+      method,
+      headers: upstreamHeaders,
+      body,
+      redirect: "manual",
+    });
+  } catch {
+    return relayError("Could not reach this website.");
+  }
+
+  const rawHeaders = [];
+  for (const [key, value] of upstream.headers) {
+    const lower = key.toLowerCase();
+    if (lower === "set-cookie" || RESPONSE_SKIP.has(lower)) continue;
+    rawHeaders.push([key, value]);
+  }
+  let cookies = [];
+  try {
+    cookies = upstream.headers.getSetCookie?.() ?? [];
+  } catch {
+    cookies = [];
+  }
+  if (cookies.length) {
+    for (const cookie of cookies) rawHeaders.push(["set-cookie", cookie]);
+  } else {
+    const cookie = upstream.headers.get("set-cookie");
+    if (cookie) rawHeaders.push(["set-cookie", cookie]);
+  }
+
+  let encoded;
+  try {
+    encoded = encodeBase64Url(
+      JSON.stringify({
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: rawHeaders,
+      }),
+    );
+  } catch {
+    return relayError("The website sent too much data.", 502);
+  }
+
+  return new Response(upstream.body, {
+    status: 200,
+    headers: {
+      ...relayHeaders(),
+      "content-type": "application/octet-stream",
+      "x-safari-response": encoded,
+    },
+  });
+}
+
+function sendJson(socket, value) {
+  try {
+    socket.send(JSON.stringify(value));
+  } catch {}
+}
+
+function closeSocket(socket, code = 1000, reason = "") {
+  try {
+    socket.close(code, reason);
+  } catch {
+    try {
+      socket.close();
+    } catch {}
+  }
+}
+
+function handleWebSocketRelay(request, url, env) {
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return new Response("This endpoint is a WebSocket relay.\n", { status: 426 });
+  }
+  if (!originAllowed(request, url, env)) {
+    return new Response("Forbidden\n", { status: 403 });
+  }
+
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept();
+  bridgeWebSocket(server);
+  return new Response(null, { status: 101, webSocket: client });
+}
+
+function bridgeWebSocket(client) {
+  let upstream = null;
+  let closed = false;
+  let handshake = true;
+  const pending = [];
+
+  const fail = (message) => {
+    if (closed) return;
+    closed = true;
+    sendJson(client, { type: "error", message });
+    closeSocket(client, 1011);
+    if (upstream) {
+      try {
+        upstream.close();
+      } catch {}
+    }
+  };
+
+  const onClientClose = () => {
+    closed = true;
+    if (upstream) {
+      try {
+        upstream.close();
+      } catch {}
+    }
+  };
+
+  client.addEventListener("message", (event) => {
+    if (handshake) {
+      if (typeof event.data !== "string") {
+        fail("Invalid WebSocket handshake.");
+        return;
+      }
+      let meta;
+      try {
+        meta = JSON.parse(event.data);
+      } catch {
+        fail("Invalid WebSocket handshake.");
+        return;
+      }
+      if (meta?.type !== "connect") {
+        fail("Invalid WebSocket handshake.");
+        return;
+      }
+      handshake = false;
+      openUpstream(meta);
+      return;
+    }
+    if (closed) return;
+    if (!upstream) {
+      pending.push(event.data);
+      return;
+    }
+    try {
+      upstream.send(event.data);
+    } catch {
+      fail("Could not send WebSocket data.");
+    }
+  });
+  client.addEventListener("close", onClientClose);
+  client.addEventListener("error", onClientClose);
+
+  async function openUpstream(meta) {
+    let target;
+    try {
+      target = new URL(String(meta.url));
+    } catch {
+      fail("Invalid WebSocket URL.");
+      return;
+    }
+    if (target.protocol !== "ws:" && target.protocol !== "wss:") {
+      fail("Only WebSocket URLs are allowed.");
+      return;
+    }
+    if (!hostAllowed(normalizeHost(target.hostname))) {
+      fail("This address is not allowed.");
+      return;
+    }
+    const port = target.port ? Number(target.port) : target.protocol === "wss:" ? 443 : 80;
+    if (!WEB_PORTS.has(port)) {
+      fail("This port is not allowed.");
+      return;
+    }
+
+    const upstreamUrl = new URL(target.href);
+    upstreamUrl.protocol = target.protocol === "wss:" ? "https:" : "http:";
+    upstreamUrl.hash = "";
+
+    const headers = new Headers();
+    for (const pair of Array.isArray(meta.headers) ? meta.headers : []) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const name = String(pair[0]);
+      const key = name.toLowerCase();
+      if (
+        !key ||
+        HOP_BY_HOP.has(key) ||
+        key.startsWith("sec-websocket-") ||
+        key === "host" ||
+        key === "content-length"
+      ) {
+        continue;
+      }
+      try {
+        headers.append(name, String(pair[1]));
+      } catch {}
+    }
+    headers.set("Upgrade", "websocket");
+    const protocols = Array.isArray(meta.protocols)
+      ? meta.protocols.filter((value) => typeof value === "string" && value)
+      : [];
+    if (protocols.length) {
+      try {
+        headers.set("Sec-WebSocket-Protocol", protocols.join(", "));
+      } catch {}
+    }
+
+    let response;
+    try {
+      response = await fetch(upstreamUrl.href, {
+        method: "GET",
+        headers,
+        redirect: "manual",
+      });
+    } catch {
+      fail("Could not connect to the WebSocket server.");
+      return;
+    }
+    const socket = response.webSocket;
+    if (!socket) {
+      fail(`WebSocket upgrade failed (${response.status}).`);
+      return;
+    }
+    if (closed) {
+      try {
+        socket.close();
+      } catch {}
+      return;
+    }
+
+    upstream = socket;
+    upstream.accept();
+    const protocol = response.headers.get("sec-websocket-protocol") || "";
+    sendJson(client, { type: "open", protocol, extensions: "" });
+    for (const item of pending.splice(0)) {
+      try {
+        upstream.send(item);
+      } catch {}
+    }
+
+    upstream.addEventListener("message", (event) => {
+      if (closed) return;
+      try {
+        client.send(event.data);
+      } catch {}
+    });
+    upstream.addEventListener("close", (event) => {
+      if (closed) return;
+      closed = true;
+      const code =
+        event.code && event.code !== 1005 && event.code !== 1006 ? event.code : 1000;
+      closeSocket(client, code, event.reason || "");
+    });
+    upstream.addEventListener("error", () => {
+      if (closed) return;
+      closed = true;
+      closeSocket(client, 1011, "Upstream WebSocket error");
+    });
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname === FETCH_PATH) return handleFetchRelay(request, url, env);
+    if (url.pathname === WS_PATH) return handleWebSocketRelay(request, url, env);
     if (isWispPath(url.pathname)) {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
         return new Response("This endpoint is a WebSocket relay.\n", { status: 426 });

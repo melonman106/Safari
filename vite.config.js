@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 import { ChemicalVitePlugin } from "chemicaljs";
@@ -43,8 +44,20 @@ function chemicalStaticRuntime() {
   };
 }
 
+const epoxyTransportPath = fileURLToPath(import.meta.resolve("@mercuryworkshop/epoxy-transport"));
+const safariTransportPath = fileURLToPath(new URL("./src/lib/proxy-transport.js", import.meta.url));
+
 export default defineConfig({
   plugins: [ChemicalVitePlugin(), svelte(), chemicalStaticRuntime()],
+  resolve: {
+    alias: [
+      { find: "@safari-proxy/epoxy-real", replacement: epoxyTransportPath },
+      {
+        find: /^@mercuryworkshop\/epoxy-transport$/,
+        replacement: safariTransportPath,
+      },
+    ],
+  },
   server: {
     host: "0.0.0.0",
     port: 3000,
