@@ -1,6 +1,7 @@
 const FETCH_RELAY = "/__safari/fetch";
 const WS_RELAY = "/__safari/ws";
 const RELAY_VERSION = "fetch-v1";
+const BLOCKED_EVENT = "safari-proxy-blocked";
 const HOP_BY_HOP = new Set([
   "connection",
   "keep-alive",
@@ -41,6 +42,27 @@ async function bodyToArrayBuffer(body) {
   if (typeof body === "string") return new TextEncoder().encode(body).buffer;
   if (typeof body.arrayBuffer === "function") return await body.arrayBuffer();
   return await new Response(body).arrayBuffer();
+}
+
+function reportBlockedSite(target, cause) {
+  let host = "";
+  try {
+    host = new URL(target).hostname.toLowerCase();
+  } catch {
+    return;
+  }
+  if (!host || typeof window === "undefined") return;
+  // Proxied pages run in frames, so tell the top window (the Safari shell)
+  // about the block instead of only the frame that saw it.
+  let view = window;
+  try {
+    if (window.top && window.top !== window && window.top.document) view = window.top;
+  } catch {
+    view = window;
+  }
+  const EventType = view.CustomEvent || globalThis.CustomEvent;
+  if (typeof EventType !== "function") return;
+  view.dispatchEvent(new EventType(BLOCKED_EVENT, { detail: { url: target, host, cause } }));
 }
 
 async function hasRelay() {
@@ -178,6 +200,8 @@ export default class SafariProxyTransport {
     } catch {
       throw new Error("The proxy relay sent an invalid response.");
     }
+
+    if (meta.blocked === "worker") reportBlockedSite(target, meta.blocked);
 
     return {
       body: res.body,

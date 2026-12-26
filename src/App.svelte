@@ -17,6 +17,7 @@
   import Sidebar from "./lib/Sidebar.svelte";
   import TabOverview from "./lib/TabOverview.svelte";
   import { displayTitle, favorites, hostOf } from "./lib/favorites.js";
+  import { siteCompatPlugin } from "./lib/site-compat.js";
 
   const READING_KEY = "safari-proxy:reading-list";
   const wispUrl =
@@ -73,6 +74,15 @@
   let pendingTarget = "";
   let lastFrameLoadAt = 0;
   let navError = $state(null);
+  const tabErrors = new Map();
+
+  function setNavError(error) {
+    navError = error;
+    if (activeId) {
+      if (error) tabErrors.set(activeId, error);
+      else tabErrors.delete(activeId);
+    }
+  }
 
   let activeTab = $derived(tabs?.getActiveTab() ?? null);
   let activeId = $derived(activeTab?.id ?? "");
@@ -100,6 +110,7 @@
     bootTimer = setTimeout(() => {
       if (!ready) bootFailed = true;
     }, 15000);
+    window.addEventListener("safari-proxy-blocked", handleProxyBlocked);
   });
 
   $effect(() => {
@@ -113,10 +124,11 @@
     if (activeId !== lastActiveId) {
       lastActiveId = activeId;
       stopLoading();
-      navError = null;
-      pendingTarget = activeUrl;
+      const remembered = tabErrors.get(activeId) ?? null;
+      navError = remembered;
+      pendingTarget = remembered?.target || activeUrl;
       lastFrameLoadAt = 0;
-      if (iframeFailure(activeIframe())) failNavigation();
+      if (!remembered && iframeFailure(activeIframe())) failNavigation();
     }
   });
 
@@ -139,6 +151,7 @@
     clearTimeout(toastTimer);
     clearTimeout(loadTimer);
     clearTimeout(bootTimer);
+    window.removeEventListener("safari-proxy-blocked", handleProxyBlocked);
   });
 
   function showToast(message) {
@@ -176,13 +189,17 @@
     return document.getElementById(`chemical-panel-${activeId}`)?.querySelector("iframe") ?? null;
   }
 
-  function iframeFailure(iframe) {
+  function iframeFailure(iframe, timedOut = false) {
     if (!iframe) return false;
     const src = iframe.getAttribute("src") || "";
     if (!src || src === "about:blank") return false;
     try {
       const doc = iframe.contentDocument;
-      if (!doc || !doc.body) return true;
+      if (!doc) return true;
+      // A load event can arrive while the proxied page is still being built.
+      // Treat it as a failure only when the page stays empty until the timeout.
+      if (doc.readyState === "loading") return timedOut;
+      if (!doc.body) return timedOut;
       const text = (doc.body.innerText || "").replace(/\s+/g, " ").trim();
       return text.length < 1200 && IFRAME_ERROR_PATTERN.test(text);
     } catch {
@@ -224,7 +241,7 @@
     loading = true;
     clearTimeout(loadTimer);
     loadTimer = setTimeout(() => {
-      if (loading && iframeFailure(activeIframe())) failNavigation();
+      if (loading && iframeFailure(activeIframe(), true)) failNavigation();
       else stopLoading();
     }, 12000);
   }
@@ -235,7 +252,28 @@
     const target = targetFromProxySrc(failingSrc) || pendingTarget || activeUrl;
     if (!target) return;
     stopLoading();
-    navError = { target, display: displayTarget(target) };
+    setNavError({ target, display: displayTarget(target), reason: "failed" });
+  }
+
+  function handleProxyBlocked(event) {
+    const detail = event?.detail;
+    if (!detail?.host) return;
+    let currentHost = "";
+    try {
+      currentHost = new URL(activeUrl).hostname.toLowerCase();
+    } catch {
+      return;
+    }
+    if (!currentHost) return;
+    const blockedHost = String(detail.host).toLowerCase();
+    const related =
+      blockedHost === currentHost ||
+      (currentHost.endsWith(`.${blockedHost}`) || blockedHost.endsWith(`.${currentHost}`));
+    if (!related) return;
+    if (navError?.reason === "blocked" && navError?.target === activeUrl) return;
+    stopLoading();
+    pendingTarget = activeUrl;
+    setNavError({ target: activeUrl, display: displayTarget(activeUrl), reason: "blocked" });
   }
 
   function handleTabChange(url, tab) {
@@ -243,7 +281,7 @@
     closeTransient();
     if (!url) {
       pendingTarget = "";
-      navError = null;
+      setNavError(null);
       stopLoading();
       return;
     }
@@ -252,7 +290,7 @@
       return;
     }
     pendingTarget = url;
-    navError = null;
+    setNavError(null);
     if (performance.now() - lastFrameLoadAt < 2000) {
       stopLoading();
       return;
@@ -269,7 +307,11 @@
       failNavigation();
       return;
     }
-    navError = null;
+    if (navError?.reason === "blocked" && navError.target === activeUrl) {
+      stopLoading();
+      return;
+    }
+    setNavError(null);
     stopLoading();
   }
 
@@ -277,14 +319,14 @@
     if (!url) return;
     closeTransient();
     pendingTarget = url;
-    navError = null;
+    setNavError(null);
     startLoading();
     tabs?.go(url);
   }
 
   function goBack() {
     if (!tabs?.canBack()) return;
-    navError = null;
+    setNavError(null);
     pendingTarget = "";
     startLoading();
     tabs.back();
@@ -292,7 +334,7 @@
 
   function goForward() {
     if (!tabs?.canForward()) return;
-    navError = null;
+    setNavError(null);
     pendingTarget = "";
     startLoading();
     tabs.forward();
@@ -311,14 +353,21 @@
 
   function retryNavigation() {
     const target = navError?.target || pendingTarget || activeUrl;
-    navError = null;
+    setNavError(null);
     if (!target) {
       window.location.reload();
       return;
     }
     pendingTarget = target;
     startLoading();
-    tabs?.go(target);
+    if (target === activeUrl && tabs?.reload) tabs.reload();
+    else tabs?.go(target);
+  }
+
+  function openDirect() {
+    const target = navError?.target || activeUrl;
+    if (!target) return;
+    window.open(target, "_blank", "noopener,noreferrer");
   }
 
   function searchFromError() {
@@ -335,7 +384,7 @@
       // Keep the raw target as the search query.
     }
     const next = `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
-    navError = null;
+    setNavError(null);
     pendingTarget = next;
     startLoading();
     tabs?.go(next);
@@ -649,7 +698,13 @@
 
 <svelte:window onkeydown={handleGlobalKeydown} />
 
-<Chemical bind:this={chemical} bind:ready wisp={wispUrl} adblock={makeAdblock} />
+<Chemical
+  bind:this={chemical}
+  bind:ready
+  wisp={wispUrl}
+  adblock={makeAdblock}
+  plugins={[siteCompatPlugin]}
+/>
 
 <Tabs
   bind:this={tabs}
@@ -736,7 +791,7 @@
                 const value = String(event.currentTarget.value || "").trim();
                 if (!value) return;
                 pendingTarget = value;
-                navError = null;
+                setNavError(null);
                 startLoading();
               }}
             />
@@ -985,18 +1040,35 @@
                 <Icon name="compass" size={34} stroke={1.5} />
               </div>
               <h2>Safari Can’t Open the Page</h2>
-              <p class="nav-error-text">
-                Safari can’t open the page “{navError.display}” because the server stopped
-                responding or the address is not reachable.
-              </p>
-              <div class="nav-error-actions">
-                <button type="button" class="nav-error-button primary" onclick={retryNavigation}>
-                  Try Again
-                </button>
-                <button type="button" class="nav-error-button" onclick={searchFromError}>
-                  Search the Web
-                </button>
-              </div>
+              {#if navError.reason === "blocked"}
+                <p class="nav-error-text">
+                  Safari can’t open the page “{navError.display}” because the site blocks
+                  requests from Cloudflare Workers. This proxy is hosted on Cloudflare
+                  Workers. Open the site directly, or run the proxy on a server outside
+                  Cloudflare Workers.
+                </p>
+                <div class="nav-error-actions">
+                  <button type="button" class="nav-error-button primary" onclick={openDirect}>
+                    Open Directly
+                  </button>
+                  <button type="button" class="nav-error-button" onclick={retryNavigation}>
+                    Try Again
+                  </button>
+                </div>
+              {:else}
+                <p class="nav-error-text">
+                  Safari can’t open the page “{navError.display}” because the server stopped
+                  responding or the address is not reachable.
+                </p>
+                <div class="nav-error-actions">
+                  <button type="button" class="nav-error-button primary" onclick={retryNavigation}>
+                    Try Again
+                  </button>
+                  <button type="button" class="nav-error-button" onclick={searchFromError}>
+                    Search the Web
+                  </button>
+                </div>
+              {/if}
             </div>
           </div>
         {/if}
