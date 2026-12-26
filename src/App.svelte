@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import Chemical from "chemicaljs/Chemical";
   import {
     AddressBar,
@@ -16,7 +16,16 @@
   import StartPage from "./lib/StartPage.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import TabOverview from "./lib/TabOverview.svelte";
-  import { displayTitle, favorites, hostOf } from "./lib/favorites.js";
+  import Settings from "./lib/Settings.svelte";
+  import { displayTitle, hostOf } from "./lib/favorites.js";
+  import {
+    defaultFavorites,
+    isWebUrl,
+    loadFavorites,
+    loadPreferences,
+    saveFavorites,
+    savePreferences,
+  } from "./lib/preferences.js";
   import { siteCompatPlugin } from "./lib/site-compat.js";
 
   const READING_KEY = "safari-proxy:reading-list";
@@ -55,6 +64,17 @@
 
   let adblockStats = $state({ blocked: 0 });
   let readingList = $state(loadReadingList());
+  let preferences = $state(loadPreferences());
+  let favorites = $state(loadFavorites());
+  let settingsOpen = $state(false);
+  let settingsSection = $state("appearance");
+  let contextMenu = $state(null);
+  let contextMenuEl;
+  let contextReturnFocus = null;
+  let systemDark = $state(
+    typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches),
+  );
 
   let sidebarOpen = $state(false);
   let overviewOpen = $state(false);
@@ -70,6 +90,7 @@
   let toastTimer;
   let loadTimer;
   let bootTimer;
+  let darkQuery;
   let lastActiveId = "";
   let pendingTarget = "";
   let lastFrameLoadAt = 0;
@@ -93,6 +114,12 @@
   let activeInReading = $derived(
     Boolean(activeUrl) && readingList.some((item) => item.url === activeUrl),
   );
+  let visibleFavorites = $derived(
+    favorites.filter(
+      (item) =>
+        item && typeof item.label === "string" && item.label.trim() && isWebUrl(item.url),
+    ),
+  );
   let menuTab = $derived(
     tabMenu ? (tabList.find((tab) => tab.id === tabMenu.id) ?? null) : null,
   );
@@ -111,6 +138,15 @@
       if (!ready) bootFailed = true;
     }, 15000);
     window.addEventListener("safari-proxy-blocked", handleProxyBlocked);
+    window.__safariShell = true;
+    darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (darkQuery) {
+      systemDark = darkQuery.matches;
+      darkQuery.addEventListener?.("change", handleSchemeChange);
+    }
+    window.addEventListener("safari-context-menu", handleFrameContextMenu);
+    window.addEventListener("resize", dismissContextMenu);
+    window.addEventListener("blur", dismissContextMenu);
   });
 
   $effect(() => {
@@ -147,11 +183,40 @@
     }
   });
 
+  $effect(() => {
+    savePreferences($state.snapshot(preferences));
+  });
+
+  $effect(() => {
+    saveFavorites($state.snapshot(favorites));
+  });
+
+  $effect(() => {
+    if (typeof document === "undefined") return;
+    const theme =
+      preferences.theme === "dark" || (preferences.theme === "system" && systemDark)
+        ? "dark"
+        : "light";
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#1e1e20" : "#f2f2f0");
+  });
+
   onDestroy(() => {
     clearTimeout(toastTimer);
     clearTimeout(loadTimer);
     clearTimeout(bootTimer);
     window.removeEventListener("safari-proxy-blocked", handleProxyBlocked);
+    window.removeEventListener("safari-context-menu", handleFrameContextMenu);
+    window.removeEventListener("resize", dismissContextMenu);
+    window.removeEventListener("blur", dismissContextMenu);
+    try {
+      darkQuery?.removeEventListener?.("change", handleSchemeChange);
+    } catch {
+      // The media query is gone with the page.
+    }
+    window.__safariShell = false;
   });
 
   function showToast(message) {
@@ -169,11 +234,270 @@
     shareOpen = false;
     privacyOpen = false;
     tabMenu = null;
+    contextMenu = null;
+    contextReturnFocus = null;
+  }
+
+  function handleSchemeChange(event) {
+    systemDark = Boolean(event?.matches);
   }
 
   function closePopovers() {
     shareOpen = false;
     privacyOpen = false;
+  }
+
+  function openSettings(section = "appearance") {
+    overviewOpen = false;
+    shareOpen = false;
+    privacyOpen = false;
+    tabMenu = null;
+    contextMenu = null;
+    contextReturnFocus = null;
+    settingsSection =
+      section === "newtab" || section === "sidebar" ? section : "appearance";
+    settingsOpen = true;
+  }
+
+  function openContextMenu(x, y, items) {
+    if (!items.length) return;
+    const returnFocus =
+      typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    // Keep the sidebar or tab overview open behind the menu.
+    shareOpen = false;
+    privacyOpen = false;
+    tabMenu = null;
+    contextReturnFocus = returnFocus;
+    const width = 244;
+    const height = Math.min(
+      window.innerHeight - 16,
+      items.reduce((total, item) => total + (item.separator ? 11 : 34), 14),
+    );
+    contextMenu = {
+      x: Math.round(Math.max(8, Math.min(x, window.innerWidth - width - 8))),
+      y: Math.round(Math.max(8, Math.min(y, window.innerHeight - height - 8))),
+      items,
+    };
+    tick().then(() => {
+      if (!contextMenu) return;
+      const first = contextMenuEl?.querySelector(".popover-item:not(:disabled)");
+      first?.focus({ preventScroll: true });
+    });
+  }
+
+  function closeContextMenu(restoreFocus = false) {
+    const target = restoreFocus ? contextReturnFocus : null;
+    contextMenu = null;
+    contextReturnFocus = null;
+    if (target && target.isConnected && typeof target.focus === "function") {
+      try {
+        target.focus({ preventScroll: true });
+      } catch {
+        // The control may be gone.
+      }
+    }
+  }
+
+  function dismissContextMenu() {
+    contextMenu = null;
+    contextReturnFocus = null;
+  }
+
+  function runContextItem(item) {
+    closeContextMenu(true);
+    try {
+      item.action?.();
+    } catch {
+      // Keep the browser usable when an action fails.
+    }
+  }
+
+  function handleContextMenuKeydown(event) {
+    const menu = contextMenuEl;
+    if (!menu) return;
+    if (event.key === "Tab") {
+      event.preventDefault();
+      return;
+    }
+    const items = [...menu.querySelectorAll(".popover-item:not(:disabled)")];
+    if (!items.length) return;
+    const index = items.indexOf(document.activeElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[index < 0 ? 0 : (index + 1) % items.length].focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length].focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    }
+  }
+
+  function handleAppContextMenu(event) {
+    if (event.defaultPrevented || settingsOpen) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("input, textarea, select, [contenteditable='true']")) {
+      return;
+    }
+    event.preventDefault();
+    let x = Number(event.clientX) || 0;
+    let y = Number(event.clientY) || 0;
+    if (!x && !y && target) {
+      try {
+        const rect = target.getBoundingClientRect();
+        x = rect.left + Math.min(rect.width / 2, 24);
+        y = rect.top + rect.height / 2;
+      } catch {
+        // Keep the pointer position.
+      }
+    }
+
+    const contextItem = target?.closest("[data-context-url]");
+    const url = contextItem?.dataset.contextUrl || "";
+    if (url) {
+      const kind = contextItem.dataset.contextKind || "";
+      const id = contextItem.dataset.contextId || "";
+      const inSidebar = Boolean(contextItem.closest(".sidebar"));
+      const items = [
+        { label: "Open", icon: "globe", action: () => navigate(url) },
+        {
+          label: "Open in New Tab",
+          icon: "plus-square",
+          action: () => tabs?.newTab(url),
+        },
+        {
+          label: "Copy Link",
+          icon: "copy",
+          action: () => copyText(url, "Link copied"),
+        },
+      ];
+      if (kind === "favorite") {
+        items.push({ separator: true });
+        items.push({
+          label: "Edit Favorites…",
+          icon: "pencil",
+          action: () => openSettings(inSidebar ? "sidebar" : "newtab"),
+        });
+      } else if (kind === "reading" && id) {
+        items.push({ separator: true });
+        items.push({
+          label: "Remove from Reading List",
+          icon: "trash",
+          action: () => removeReading(id),
+        });
+      } else if (kind === "history" && id) {
+        items.push({ separator: true });
+        items.push({
+          label: "Remove from History",
+          icon: "trash",
+          action: () => removeHistory(id),
+        });
+      }
+      openContextMenu(x, y, items);
+      return;
+    }
+
+    const items = [{ label: "New Tab", icon: "plus", action: () => openNewTab() }];
+    if (activeUrl) {
+      items.push({ label: "Reload Page", icon: "reload", action: () => reloadPage() });
+    }
+    items.push({ separator: true });
+    items.push({
+      label: "Customize New Tab…",
+      icon: "image",
+      action: () => openSettings("newtab"),
+    });
+    items.push({ label: "Edit Sidebar…", icon: "pencil", action: () => openSettings("sidebar") });
+    items.push({
+      label: "Settings…",
+      icon: "settings",
+      action: () => openSettings("appearance"),
+    });
+    openContextMenu(x, y, items);
+  }
+
+  function handleFrameContextMenu(event) {
+    const detail = event?.detail;
+    if (!detail || typeof detail !== "object") return;
+    const link = typeof detail.link === "string" ? detail.link : "";
+    const image = typeof detail.image === "string" ? detail.image : "";
+    const selection =
+      typeof detail.selection === "string" ? detail.selection.trim().slice(0, 140) : "";
+    const items = [];
+    const push = (item) => items.push(item);
+    const press = (action) => () => action();
+
+    if (link) {
+      push({
+        label: "Open Link in New Tab",
+        icon: "plus-square",
+        action: press(() => tabs?.newTab(link)),
+      });
+      push({
+        label: "Copy Link",
+        icon: "copy",
+        action: press(() => copyText(link, "Link copied")),
+      });
+      push({ separator: true });
+    }
+    if (image) {
+      push({
+        label: "Open Image in New Tab",
+        icon: "image",
+        action: press(() => tabs?.newTab(image)),
+      });
+      push({
+        label: "Copy Image Address",
+        icon: "copy",
+        action: press(() => copyText(image, "Image address copied")),
+      });
+      push({ separator: true });
+    }
+    if (selection) {
+      push({
+        label: "Copy",
+        icon: "copy",
+        action: press(() => copyText(selection, "Copied")),
+      });
+      push({
+        label: "Search the Web",
+        icon: "search",
+        action: press(() =>
+          navigate(`https://duckduckgo.com/?q=${encodeURIComponent(selection)}`),
+        ),
+      });
+      push({ separator: true });
+    }
+    push({ label: "Back", icon: "back", disabled: !tabs?.canBack(), action: press(goBack) });
+    push({
+      label: "Forward",
+      icon: "forward",
+      disabled: !tabs?.canForward(),
+      action: press(goForward),
+    });
+    push({ label: "Reload", icon: "reload", action: press(reloadPage) });
+    if (activeUrl) {
+      push({ separator: true });
+      push({
+        label: activeInReading ? "Remove from Reading List" : "Add to Reading List",
+        icon: activeInReading ? "check" : "book",
+        action: press(toggleReadingList),
+      });
+      push({
+        label: "Copy Page Link",
+        icon: "copy",
+        action: press(() => copyText(activeUrl, "Link copied")),
+      });
+    }
+    while (items.length && items[items.length - 1].separator) items.pop();
+    if (!items.length) return;
+    openContextMenu(Number(detail.x) || 0, Number(detail.y) || 0, items);
   }
 
   function stopLoading() {
@@ -584,7 +908,7 @@
       });
     }
 
-    for (const favorite of favorites) {
+    for (const favorite of visibleFavorites) {
       if (
         favorite.label.toLowerCase().includes(lower) ||
         hostOf(favorite.url).includes(lower)
@@ -685,11 +1009,31 @@
     showToast(copied ? "Link copied" : "Could not copy the link");
   }
 
+  async function copyText(text, message) {
+    if (!text) return;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      copied = legacyCopy(text);
+    }
+    showToast(copied ? message : "Could not copy");
+  }
+
   function handleGlobalKeydown(event) {
-    if (
-      event.key === "Escape" &&
-      (shareOpen || privacyOpen || overviewOpen || sidebarOpen || tabMenu)
-    ) {
+    if (event.key !== "Escape") return;
+    if (contextMenu) {
+      event.preventDefault();
+      closeContextMenu(true);
+      return;
+    }
+    if (settingsOpen) {
+      event.preventDefault();
+      settingsOpen = false;
+      return;
+    }
+    if (shareOpen || privacyOpen || overviewOpen || sidebarOpen || tabMenu) {
       event.preventDefault();
       closeTransient();
     }
@@ -714,8 +1058,8 @@
   searchEngine={searchEngines.duckduckgo}
   onchange={handleTabChange}
 >
-  <div class="safari" data-loading={loading || undefined}>
-    <header class="chrome">
+  <div class="safari" data-loading={loading || undefined} oncontextmenu={handleAppContextMenu}>
+    <header class="chrome" inert={settingsOpen || undefined}>
       <div class="toolbar">
         <div class="toolbar-left">
           <div class="traffic-lights" aria-hidden="true">
@@ -920,33 +1264,46 @@
           >
             <Icon name="tabs" size={18} />
           </button>
+
+          <button
+            type="button"
+            class={["tool-icon", settingsOpen && "active"]}
+            onclick={() => openSettings("appearance")}
+            aria-label="Settings"
+            aria-expanded={settingsOpen}
+            title="Settings"
+          >
+            <Icon name="settings" size={18} stroke={1.9} />
+          </button>
         </div>
       </div>
 
-      <div class="tabbar">
-        <TabBar class="tab-strip" orientation="horizontal">
-          <Tab
-            class="safari-tab"
-            oncontextmenu={(event) => {
-              const id = event.currentTarget.closest("[data-tab-id]")?.dataset.tabId;
-              const tab = tabList.find((item) => item.id === id);
-              if (tab) openTabMenu(event, tab);
-            }}
-          >
-            {#snippet children(tab)}
-              <TabFavicon class="tab-favicon">
-                <Icon name="globe" size={13} stroke={2} />
-              </TabFavicon>
-              <span class="tab-title" data-tab-title="">
-                {tab.url ? tab.title || tab.url : "Start Page"}
-              </span>
-              <TabClose class="tab-close" aria-label="Close tab">
-                <Icon name="x" size={10} stroke={2.5} />
-              </TabClose>
-            {/snippet}
-          </Tab>
-        </TabBar>
-      </div>
+      {#if tabList.length > 1}
+        <div class="tabbar">
+          <TabBar class="tab-strip" orientation="horizontal">
+            <Tab
+              class="safari-tab"
+              oncontextmenu={(event) => {
+                const id = event.currentTarget.closest("[data-tab-id]")?.dataset.tabId;
+                const tab = tabList.find((item) => item.id === id);
+                if (tab) openTabMenu(event, tab);
+              }}
+            >
+              {#snippet children(tab)}
+                <TabFavicon class="tab-favicon">
+                  <Icon name="globe" size={13} stroke={2} />
+                </TabFavicon>
+                <span class="tab-title" data-tab-title="">
+                  {tab.url ? tab.title || tab.url : "Start Page"}
+                </span>
+                <TabClose class="tab-close" aria-label="Close tab">
+                  <Icon name="x" size={10} stroke={2.5} />
+                </TabClose>
+              {/snippet}
+            </Tab>
+          </TabBar>
+        </div>
+      {/if}
 
       <div class="load-bar" aria-hidden="true"><span></span></div>
     </header>
@@ -1029,7 +1386,47 @@
       </div>
     {/if}
 
-    <main class="workspace">
+    {#if contextMenu}
+      <button
+        type="button"
+        class="context-backdrop"
+        tabindex="-1"
+        aria-label="Close menu"
+        onclick={() => closeContextMenu(true)}
+        oncontextmenu={(event) => {
+          event.preventDefault();
+          closeContextMenu(true);
+        }}
+      ></button>
+      <div
+        class="popover context-menu"
+        role="menu"
+        aria-label="Context menu"
+        tabindex="-1"
+        bind:this={contextMenuEl}
+        onkeydown={handleContextMenuKeydown}
+        style:left={`${contextMenu.x}px`}
+        style:top={`${contextMenu.y}px`}
+      >
+        {#each contextMenu.items as item}
+          {#if item.separator}
+            <div class="popover-sep"></div>
+          {:else}
+            <button
+              type="button"
+              class="popover-item"
+              role="menuitem"
+              disabled={item.disabled}
+              onclick={() => runContextItem(item)}
+            >
+              <Icon name={item.icon} size={16} /> {item.label}
+            </button>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+
+    <main class="workspace" inert={settingsOpen || undefined}>
       <div class="viewport">
         <TabFrame class="frames" onload={handleFrameLoad} />
 
@@ -1077,12 +1474,14 @@
           <StartPage
             {ready}
             failed={bootFailed}
-            {favorites}
+            favorites={visibleFavorites}
+            newTab={preferences.newTab}
             blocked={adblockStats.blocked}
             {readingList}
             onnavigate={navigate}
             onremoveReading={removeReading}
             onretry={retryProxy}
+            onsettings={() => openSettings("newtab")}
           />
         {/if}
       </div>
@@ -1096,12 +1495,15 @@
           onclick={() => (sidebarOpen = false)}
         ></button>
         <Sidebar
-          {favorites}
+          favorites={visibleFavorites}
           history={historyList}
+          showFavorites={preferences.sidebar.showFavorites}
+          showHistory={preferences.sidebar.showHistory}
           onnavigate={navigate}
           onremove={removeHistory}
           onclear={clearHistory}
           onclose={() => (sidebarOpen = false)}
+          onedit={() => openSettings("sidebar")}
         />
       {/if}
 
@@ -1125,5 +1527,15 @@
         {/key}
       {/if}
     </main>
+
+    {#if settingsOpen}
+      <Settings
+        section={settingsSection}
+        bind:preferences
+        bind:favorites
+        defaultFavorites={defaultFavorites}
+        onclose={() => (settingsOpen = false)}
+      />
+    {/if}
   </div>
 </Tabs>
