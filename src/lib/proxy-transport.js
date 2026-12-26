@@ -83,6 +83,27 @@ async function hasRelay() {
   }
 }
 
+function headerValue(headers, name) {
+  const wanted = name.toLowerCase();
+  for (const pair of headers || []) {
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    if (String(pair[0]).toLowerCase() === wanted) return String(pair[1]).trim().toLowerCase();
+  }
+  return "";
+}
+
+// Only a blocked page load should show the full-page block message. A site can
+// block one of its own scripts or API calls from a Worker while the page still
+// loads behind it.
+function isPageNavigation(headers) {
+  const mode = headerValue(headers, "sec-fetch-mode");
+  const destination = headerValue(headers, "sec-fetch-dest");
+  if (mode === "navigate") return !destination || destination === "document";
+  if (mode) return false;
+  if (destination) return destination === "document";
+  return headerValue(headers, "accept").includes("text/html");
+}
+
 function filteredHeaders(headers) {
   const list = [];
   for (const pair of headers || []) {
@@ -201,7 +222,9 @@ export default class SafariProxyTransport {
       throw new Error("The proxy relay sent an invalid response.");
     }
 
-    if (meta.blocked === "worker") reportBlockedSite(target, meta.blocked);
+    if (meta.blocked === "worker" && isPageNavigation(relayedHeaders)) {
+      reportBlockedSite(target, meta.blocked);
+    }
 
     return {
       body: res.body,
