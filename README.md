@@ -148,10 +148,11 @@ For full raw-socket browsing support, run `npm start` on a Node host, or set
 
 **Sites that block Cloudflare Workers:** Some sites reject requests that come
 from a Cloudflare Worker. Discord is one example: it answers the Worker with
-`400 Bad Worker Origin`. When a site replies like this, Safari shows a message
-with an **Open Directly** button instead of a white page. Discord's scripts do
-not load on the Worker deploy. Local `npm run dev` does not send the Worker
-header, so Discord can load there.
+`400 Bad Worker Origin` for some files and API calls. When the page request
+itself is blocked, Safari shows a message with an **Open Directly** button
+instead of a white page. When only a script or an API call is blocked, the
+loaded page stays visible, but some parts of the site may not work. Local
+`npm run dev` does not send the Worker header, so Discord can load there.
 
 **Google sign-in:** Google checks the page origin and browser during sign-in.
 The proxy turns off the browser's FedCM sign-in path in pages and keeps
