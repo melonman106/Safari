@@ -10,7 +10,7 @@ It uses Scramjet and the Chemical tab system, wrapped in a macOS Safari-style in
 - Sidebar with Favorites and History
 - Tab Overview with tab cards, close buttons, and a New Tab tile
 - Share menu with Copy Link, Reading List, and Open in New Tab
-- Fullscreen mode: press F11, click the fullscreen button, or use the right-click menu to hide the toolbar and tab bar; press F11 or Esc to show them again
+- Fullscreen button (top bar only): press the backtick key, click the fullscreen button, or use the right-click menu to hide the toolbar and tab bar; press the backtick key or Esc to show them again. This hides the top bar without changing the browser window.
 - Ad and tracker blocking with a live blocked-request count
 - Drag-to-reorder tabs, a right-click tab menu for pinning, duplicating, and closing tabs, and saved sessions
 - Private, local-only autocomplete from Favorites, open tabs, Reading List, and History

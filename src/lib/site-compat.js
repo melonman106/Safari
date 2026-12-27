@@ -9,9 +9,8 @@
 // 2. ChemicalJS turns window.open popups into in-app tabs, which removes
 //    window.opener. Google sign-in popups post the result back to the opener,
 //    so they stay real popups (proxied by Scramjet) instead.
-// 3. F11 key presses inside proxied pages go to the Safari shell, which
-//    toggles fullscreen from the top window. Escape is forwarded too, so
-//    it can leave the in-app fullscreen fallback.
+// 3. Keys inside proxied pages go to the Safari shell: the backtick key
+//    hides or shows the toolbar, and Escape shows it when hidden.
 
 const FEDCM_FALLBACK = `(function () {
   try {
@@ -206,7 +205,7 @@ function eventTargetElement(event) {
   return raw.nodeType === 1 ? raw : null;
 }
 
-function isEditableTarget(target) {
+export function isEditableTarget(target) {
   if (!target || typeof target.closest !== "function") return false;
   if (target.isContentEditable) return true;
   return Boolean(
@@ -392,11 +391,20 @@ function installFullscreenShortcut(context) {
 
   const handler = (event) => {
     if (!event || event.repeat) return;
-    if (event.key === "F11" || event.code === "F11") {
+    if (event.key === "`" || event.code === "Backquote") {
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        isEditableTarget(eventTargetElement(event))
+      ) {
+        return;
+      }
       try {
         event.preventDefault();
       } catch {
-        // Keep going so the shell still toggles fullscreen.
+        // Keep going so the shell still toggles the toolbar.
       }
       notifyShell("safari-toggle-fullscreen");
       return;
