@@ -9,6 +9,9 @@
 // 2. ChemicalJS turns window.open popups into in-app tabs, which removes
 //    window.opener. Google sign-in popups post the result back to the opener,
 //    so they stay real popups (proxied by Scramjet) instead.
+// 3. F11 key presses inside proxied pages go to the Safari shell, which
+//    toggles fullscreen from the top window. Escape is forwarded too, so
+//    it can leave the in-app fullscreen fallback.
 
 const FEDCM_FALLBACK = `(function () {
   try {
@@ -371,6 +374,39 @@ function installContextMenu(context) {
   addFrameListener(win, context.client, "contextmenu", handler, false);
 }
 
+const shortcutWindows = new WeakSet();
+
+function installFullscreenShortcut(context) {
+  const win = context?.window;
+  if (!win || shortcutWindows.has(win)) return;
+  shortcutWindows.add(win);
+
+  const notifyShell = (name) => {
+    try {
+      const shell = win.top || window;
+      shell.dispatchEvent(new shell.Event(name));
+    } catch {
+      // The shell may not be reachable from this frame.
+    }
+  };
+
+  const handler = (event) => {
+    if (!event || event.repeat) return;
+    if (event.key === "F11" || event.code === "F11") {
+      try {
+        event.preventDefault();
+      } catch {
+        // Keep going so the shell still toggles fullscreen.
+      }
+      notifyShell("safari-toggle-fullscreen");
+      return;
+    }
+    if (event.key === "Escape") notifyShell("safari-frame-escape");
+  };
+
+  addFrameListener(win, context.client, "keydown", handler, true);
+}
+
 export const popupCapturePlugin = {
   name: "safari-popup-capture",
   dependencies: [],
@@ -404,6 +440,7 @@ export const siteCompatPlugin = {
       after: ["chemical-window-open"],
     });
     plugin.tap(frame.hooks.init.post, installContextMenu);
+    plugin.tap(frame.hooks.init.post, installFullscreenShortcut);
   },
 };
 
