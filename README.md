@@ -121,10 +121,11 @@ In the Cloudflare dashboard, go to **Workers & Pages**, create a Worker named
 The Worker reads `wrangler.jsonc`. Static files come from `dist/`, and the Worker
 script in `worker/index.js` handles `/__safari/*` and `/wisp/`.
 
-If `wrangler.jsonc` has the Workers VPC binding, the default Workers Builds API
-token cannot deploy it. The build succeeds, then the deploy fails with error
-10196. See [Use Workers VPC for Discord](#use-workers-vpc-for-discord) to add
-the missing token permission or to deploy from your computer.
+The VPC binding is off by default in `wrangler.jsonc`, so the default Workers
+Builds API token can deploy the site. If you turn on the VPC binding, the
+default token cannot deploy it: the build passes, then the deploy fails with
+error 10196. See [Use Workers VPC for Discord](#use-workers-vpc-for-discord)
+to add the token permission or to deploy from your computer.
 
 **Cloudflare Pages:** a Pages site only serves the static files from `dist/`. It
 does not run the relays or the Wisp tunnel. To use Pages, deploy this Worker (or
@@ -166,18 +167,17 @@ Cloudflare fetch.
    install and start `cloudflared` on a device that stays on and can use
    outbound UDP port 7844. Use `cloudflared` 2025.7.0 or newer. Open the new
    tunnel and copy its tunnel ID (a UUID).
-2. Add a **VPC Network** binding named `VPC_EGRESS` to the Worker that points
-   to the tunnel. `wrangler.jsonc` has this binding with a `tunnel_id`. To use
-   your own tunnel, replace that ID and commit the change:
-   - **GitHub web editor:** In your GitHub repo, open `wrangler.jsonc` and
-     select the pencil icon. Set `tunnel_id` to your tunnel ID and commit the
-     change. The Cloudflare GitHub deploy then updates the Worker.
-   - **Cloudflare dashboard:** Open the Worker, go to **Settings** >
-     **Bindings**, and add a **VPC Network** binding named `VPC_EGRESS` for
-     your tunnel. Keep the same block in `wrangler.jsonc` before the next
-     GitHub or Wrangler deploy, because a deploy can replace bindings that
-     exist only in the dashboard. Use the supported `vpc_networks` block in
-     `wrangler.jsonc`; `unsafe` bindings are experimental and can change.
+2. Turn on the **VPC Network** binding named `VPC_EGRESS` that points to the
+   tunnel. `wrangler.jsonc` has a commented `vpc_networks` block for this
+   binding. Open `wrangler.jsonc` in your GitHub repo (or local editor),
+   remove the `//` marks from the block, set `tunnel_id` to your tunnel ID,
+   and commit the change. Use the supported `vpc_networks` block; `unsafe`
+   bindings are experimental and can change.
+   - If GitHub Workers Builds deploys the repo, its build token needs an extra
+     permission, or the deploy fails with error 10196. See the notes below.
+   - Do not add the binding only in the Cloudflare dashboard: the next
+     Wrangler or GitHub deploy can remove it. Keep the block in
+     `wrangler.jsonc` to keep the binding.
 3. Open your Safari site and load `https://discord.com/`. To check that the
    binding is active, open `https://<your-worker>/__safari/fetch` in a browser.
    The page shows `VPC binding for Discord hosts` when the binding is set.
@@ -197,10 +197,10 @@ Notes:
   **Connectivity Directory Bind** is not enough for tunnel bindings. If you
   use an API token, add **Account** > **Connectivity Directory** > **Admin**
   to the token (plus **Workers Scripts** > **Edit**).
-- Workers Builds uses its own user API token, and that token does not have the
-  Connectivity Directory Admin permission by default. With the VPC binding in
-  `wrangler.jsonc`, a GitHub build passes but the deploy step fails with error
-  10196. To fix it:
+- When the VPC binding is on, Workers Builds uses its own user API token, and
+  that token does not have the Connectivity Directory Admin permission by
+  default. A GitHub build passes but the deploy step fails with error 10196.
+  To fix it:
   1. Open the Worker in the Cloudflare dashboard and go to **Settings** >
      **Build** > **API token**. Open the token listed there, or select
      **Create new token**.
@@ -212,14 +212,16 @@ Notes:
      - **Zone** > **Workers Routes** > **Edit** for all zones on the account
        (needed for routes and custom domains)
   3. Save the token, then select **Retry build** on the latest build.
-- To deploy from your computer instead, run `npx wrangler login` and
-  `npm run deploy`. Your Cloudflare user needs Connectivity Directory Admin.
-  Later GitHub pushes still need the build token permission above.
-- To publish the site without Workers VPC, remove the `VPC_EGRESS` binding in
-  the Cloudflare dashboard and remove the `vpc_networks` block from
-  `wrangler.jsonc`, then push. Discord then stays blocked on Cloudflare
-  Workers, but all other sites and GitHub deploys work without the extra
-  permission.
+- To deploy with the VPC binding from your computer instead, run
+  `npx wrangler login` and `npm run deploy`. Your Cloudflare user needs
+  Connectivity Directory Admin. GitHub pushes need the build token permission
+  above only while the binding is on.
+- Without the VPC binding (the default), Discord stays blocked on Cloudflare
+  Workers. The page shows the blocked-page message with **Open Directly**, and
+  all other sites and GitHub deploys work without the extra permission. If a
+  deploy still fails with error 10196 after you turn the binding off, delete
+  the `VPC_EGRESS` binding in the Worker's **Settings** > **Bindings** in the
+  Cloudflare dashboard, then retry the build.
 - The proxy relays HTTP and WebSocket requests. Discord voice chat uses UDP,
   so voice chat does not work through the proxy.
 - ChromeOS cannot run `cloudflared` in the browser. Use another device in your
