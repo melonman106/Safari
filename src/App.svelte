@@ -26,7 +26,7 @@
     saveFavorites,
     savePreferences,
   } from "./lib/preferences.js";
-  import { siteCompatPlugins } from "./lib/site-compat.js";
+  import { isEditableTarget, siteCompatPlugins } from "./lib/site-compat.js";
 
   const READING_KEY = "safari-proxy:reading-list";
   const wispUrl =
@@ -83,7 +83,6 @@
   let addressFocused = $state(false);
   let loading = $state(false);
   let fullscreen = $state(false);
-  let fullscreenExitAt = 0;
 
   let toastMessage = $state("");
   let toastCounter = $state(0);
@@ -150,8 +149,6 @@
     window.addEventListener("safari-context-menu", handleFrameContextMenu);
     window.addEventListener("safari-toggle-fullscreen", toggleFullscreen);
     window.addEventListener("safari-frame-escape", handleFrameEscape);
-    window.addEventListener("fullscreenchange", handleFullscreenChange);
-    window.addEventListener("webkitfullscreenchange", handleFullscreenChange);
     window.addEventListener("resize", dismissContextMenu);
     window.addEventListener("blur", dismissContextMenu);
   });
@@ -219,8 +216,6 @@
     window.removeEventListener("safari-context-menu", handleFrameContextMenu);
     window.removeEventListener("safari-toggle-fullscreen", toggleFullscreen);
     window.removeEventListener("safari-frame-escape", handleFrameEscape);
-    window.removeEventListener("fullscreenchange", handleFullscreenChange);
-    window.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
     window.removeEventListener("resize", dismissContextMenu);
     window.removeEventListener("blur", dismissContextMenu);
     try {
@@ -357,7 +352,7 @@
 
   function fullscreenMenuItem() {
     return {
-      label: fullscreen ? "Exit Fullscreen" : "Enter Fullscreen",
+      label: fullscreen ? "Show Top Bar" : "Hide Top Bar",
       icon: fullscreen ? "fullscreen-exit" : "fullscreen",
       action: () => toggleFullscreen(),
     };
@@ -1050,70 +1045,31 @@
     showToast(copied ? message : "Could not copy");
   }
 
-  function nativeFullscreenElement() {
-    return document.fullscreenElement || document.webkitFullscreenElement || null;
-  }
-
-  function enterFullscreenMode() {
-    const root = document.documentElement;
-    const canRequest =
-      typeof root.requestFullscreen === "function" ||
-      typeof root.webkitRequestFullscreen === "function";
-    if (!canRequest) {
-      showToast("Fullscreen is not available in this browser");
-      return;
-    }
-    fullscreen = true;
-    closePopovers();
-    try {
-      if (nativeFullscreenElement()) return;
-      if (typeof root.requestFullscreen === "function") {
-        const result = root.requestFullscreen({ navigationUI: "hide" });
-        result?.catch?.(() => {});
-      } else {
-        root.webkitRequestFullscreen();
-      }
-    } catch {
-      // Keep the in-app fullscreen layout when native fullscreen is not available.
-    }
-  }
-
-  function exitFullscreenMode() {
-    fullscreen = false;
-    try {
-      if (!nativeFullscreenElement()) return;
-      if (typeof document.exitFullscreen === "function") {
-        const result = document.exitFullscreen();
-        result?.catch?.(() => {});
-      } else if (typeof document.webkitExitFullscreen === "function") {
-        document.webkitExitFullscreen();
-      }
-    } catch {
-      // The browser may have left fullscreen already.
-    }
-  }
-
   function toggleFullscreen() {
-    if (fullscreen) exitFullscreenMode();
-    else enterFullscreenMode();
+    fullscreen = !fullscreen;
+    closePopovers();
+    dismissContextMenu();
+    tabMenu = null;
   }
 
   function handleFrameEscape() {
-    if (fullscreen && !nativeFullscreenElement()) exitFullscreenMode();
-  }
-
-  function handleFullscreenChange() {
-    const active = Boolean(nativeFullscreenElement());
-    if (!active && fullscreen) fullscreenExitAt = Date.now();
-    fullscreen = active;
+    if (fullscreen) fullscreen = false;
   }
 
   function handleGlobalKeydown(event) {
-    if (event.key === "F11" || event.code === "F11") {
+    if (event.key === "`" || event.code === "Backquote") {
+      if (
+        event.repeat ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        settingsOpen ||
+        isEditableTarget(event.target)
+      ) {
+        return;
+      }
       event.preventDefault();
-      if (event.repeat) return;
-      // Some browsers finish leaving native fullscreen before the F11 keydown arrives.
-      if (!fullscreen && Date.now() - fullscreenExitAt < 400) return;
       toggleFullscreen();
       return;
     }
@@ -1135,7 +1091,7 @@
     }
     if (fullscreen) {
       event.preventDefault();
-      exitFullscreenMode();
+      fullscreen = false;
     }
   }
 </script>
@@ -1374,9 +1330,9 @@
             type="button"
             class="tool-icon fullscreen-toggle"
             onclick={toggleFullscreen}
-            aria-label="Enter Fullscreen"
+            aria-label="Fullscreen"
             aria-pressed={fullscreen}
-            title="Enter Fullscreen (F11)"
+            title={fullscreen ? "Show top bar (`)" : "Hide top bar (`)"}
           >
             <Icon name="fullscreen" size={17} stroke={1.9} />
           </button>
