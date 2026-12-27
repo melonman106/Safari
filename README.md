@@ -6,6 +6,7 @@ It uses Scramjet and the Chemical tab system, wrapped in a macOS Safari-style in
 ## Features
 
 - Real proxied browsing in tabs, with back, forward, reload, and search
+- Tabs show the page title and the site's favicon
 - Safari-style toolbar, error page with Try Again and Search the Web, and start page with Favorites, Privacy Report, and Reading List
 - Sidebar with Favorites and History
 - Tab Overview with tab cards, close buttons, and a New Tab tile
@@ -131,8 +132,11 @@ to add the token permission or to deploy from your computer.
 does not run the relays or the Wisp tunnel. To use Pages, deploy this Worker (or
 another Wisp server) and set `VITE_WISP_URL` to its Wisp URL, for example
 `wss://safari.example.workers.dev/wisp/`. `VITE_WISP_URL` is a build-time
-variable. Set it in the Pages build settings, not in a committed file. If a
-separate Worker serves the tunnel for a Pages site, set the `ALLOWED_ORIGINS`
+variable. Set it in the Pages build settings, not in a committed file. You can
+also enter a Wisp server in **Settings** > **Network** after the site loads,
+as described in [Use a Wisp server for Discord](#use-a-wisp-server-for-discord).
+A Pages site has no Worker relay, so it uses that Wisp server for all sites. If
+a separate Worker serves the tunnel for a Pages site, set the `ALLOWED_ORIGINS`
 variable on that Worker to the Pages origin, for example
 `https://safari.pages.dev`.
 
@@ -151,12 +155,41 @@ variable on that Worker to the Pages origin, for example
 For full raw-socket browsing support, run `npm start` on a Node host, or set
 `VITE_WISP_URL` to a Wisp server outside Cloudflare.
 
+## Use a Wisp server for Discord
+
+Sites such as Discord reject requests from Cloudflare Workers. The Worker's
+own `/wisp/` tunnel runs on Cloudflare and cannot reach Discord's Cloudflare IP
+addresses. To make Discord work on a Cloudflare site without Workers VPC, use
+a Wisp server that runs on another host. A Wisp server can open the raw TCP
+connections that Discord needs, including its WebSocket gateway.
+
+1. Get a Wisp URL from a Wisp server that you control or trust, for example
+   `wss://wisp.example.com/`. It must not run on Cloudflare and must accept
+   WebSocket connections from your Safari site. A Node host that runs this app
+   with `npm start` serves a Wisp endpoint at `/wisp/`; put it behind HTTPS so
+   the URL starts with `wss://`.
+2. Open your Safari site, select **Settings** > **Network**, enter the Wisp
+   URL, and select **Save and reload**. The setting stays in this browser. You
+   can also set `VITE_WISP_URL` at build time; a saved setting replaces it, and
+   saving an empty field turns Wisp off, even when `VITE_WISP_URL` is set.
+3. Load `https://discord.com/` and sign in.
+
+When a Wisp server is set in Settings or with `VITE_WISP_URL`, Discord domains
+use it. On a Cloudflare Worker site, all other sites stay on the Worker relay.
+Discord voice chat uses UDP, so voice chat does not work through the proxy.
+Traffic to Discord, including login cookies, passes through the Wisp server you
+chose. Use a server that you trust. Save the Wisp field empty to turn it off.
+
+Local `npm run dev` and `npm start` already use `/wisp/` for all sites, so
+Discord can load there without extra setup.
+
 ## Use Workers VPC for Discord
 
-Sites such as Discord reject requests from Cloudflare Workers. Workers VPC
-can send those requests through a Cloudflare Tunnel that runs on a device in
-your network. Discord then sees your network's IP address instead of a
-Cloudflare IP address. Workers VPC is free in beta on all Workers plans.
+If you prefer to send Discord requests through your own network, Workers VPC
+can route them through a Cloudflare Tunnel that runs on a device in your
+network. Discord then sees your network's IP address instead of a Cloudflare
+IP address. If you set a Wisp server, Discord uses the Wisp server, not the
+VPC tunnel. Workers VPC is free in beta on all Workers plans.
 
 The Worker uses the tunnel only for Discord domains. Other sites still use the
 normal Cloudflare fetch. If no VPC binding is set, all requests use the normal
@@ -216,7 +249,8 @@ Notes:
   `npx wrangler login` and `npm run deploy`. Your Cloudflare user needs
   Connectivity Directory Admin. GitHub pushes need the build token permission
   above only while the binding is on.
-- Without the VPC binding (the default), Discord stays blocked on Cloudflare
+- Without the VPC binding (the default) and without a Wisp server set in
+  Settings or with `VITE_WISP_URL`, Discord stays blocked on Cloudflare
   Workers. The page shows the blocked-page message with **Open Directly**, and
   all other sites and GitHub deploys work without the extra permission. If a
   deploy still fails with error 10196 after you turn the binding off, delete
@@ -240,7 +274,8 @@ itself is blocked, Safari shows a message with an **Open Directly** button
 instead of a white page. When only a script or an API call is blocked, the
 loaded page stays visible, but some parts of the site may not work. Local
 `npm run dev` does not send the Worker header, so Discord can load there. To
-send Discord requests through your own network, see
+make Discord work on Cloudflare, see
+[Use a Wisp server for Discord](#use-a-wisp-server-for-discord) or
 [Use Workers VPC for Discord](#use-workers-vpc-for-discord).
 
 **Google sign-in:** Google checks the page origin and browser during sign-in.

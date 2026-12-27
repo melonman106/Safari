@@ -6,6 +6,7 @@
     BACKGROUND_PRESETS,
     backgroundSwatch,
     imageFileToBackground,
+    normalizeWispUrl,
     savePreferences,
   } from "./preferences.js";
 
@@ -18,8 +19,11 @@
   } = $props();
 
   let active = $state(
-    section === "newtab" || section === "sidebar" ? section : "appearance",
+    section === "newtab" || section === "sidebar" || section === "network"
+      ? section
+      : "appearance",
   );
+  let wispDraft = $state(preferences.wispUrl || "");
   let fileInput;
   let panel;
   let previousFocus = null;
@@ -31,6 +35,7 @@
     { id: "appearance", label: "Appearance", icon: "sun" },
     { id: "newtab", label: "New Tab", icon: "image" },
     { id: "sidebar", label: "Sidebar", icon: "sidebar" },
+    { id: "network", label: "Network", icon: "globe" },
   ];
 
   const themes = [
@@ -96,6 +101,30 @@
   function removeUpload() {
     updateNewTab({ background: "default" });
     notify("Background reset to Default");
+  }
+
+  function saveWisp() {
+    const raw = wispDraft.trim();
+    const clean = raw ? normalizeWispUrl(raw) : "";
+    if (raw && !clean) {
+      notify(
+        typeof location !== "undefined" && location.protocol === "https:"
+          ? "Use a wss:// address, for example wss://wisp.example.com/."
+          : "Use a ws:// or wss:// address, for example wss://wisp.example.com/.",
+      );
+      return;
+    }
+    if (preferences.wispUrl === clean) {
+      notify(clean ? "This Wisp server is already saved." : "Wisp is already off.");
+      return;
+    }
+    const next = { ...preferences, wispUrl: clean };
+    if (!savePreferences(next)) {
+      notify("Could not save the Wisp server on this device.");
+      return;
+    }
+    preferences = next;
+    location.reload();
   }
 
   function handlePanelKeydown(event) {
@@ -389,7 +418,7 @@
           </div>
           <FavoritesEditor bind:favorites {defaultFavorites} onnotify={notify} />
         </section>
-      {:else}
+      {:else if active === "sidebar"}
         <section class="settings-section">
           <div class="setting-copy">
             <h3>Sidebar sections</h3>
@@ -417,6 +446,37 @@
             <p>Add, remove, or reorder shortcuts in the sidebar and on New Tab.</p>
           </div>
           <FavoritesEditor bind:favorites {defaultFavorites} onnotify={notify} />
+        </section>
+      {:else}
+        <section class="settings-section">
+          <div class="setting-copy">
+            <h3>Wisp server</h3>
+            <p>Send Discord traffic through a Wisp server when Workers VPC is not set.</p>
+          </div>
+          <div class="wisp-row">
+            <input
+              class="text-field settings-wisp"
+              type="url"
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+              placeholder="wss://wisp.example.com/"
+              aria-label="Wisp server URL"
+              bind:value={wispDraft}
+              onkeydown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                saveWisp();
+              }}
+            />
+            <button type="button" class="soft-button" onclick={saveWisp}>Save and reload</button>
+          </div>
+          <p class="setting-hint">
+            Discord domains use this Wisp server. On a Cloudflare Worker site, other sites stay
+            on the Worker relay. The server must run outside Cloudflare and allow WebSocket
+            connections. Saving an empty field turns Wisp off, even when VITE_WISP_URL is set.
+            Use wss:// on HTTPS sites.
+          </p>
         </section>
       {/if}
     </div>

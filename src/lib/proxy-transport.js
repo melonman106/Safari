@@ -1,7 +1,15 @@
+import { isDiscordHost } from "./discord-hosts.js";
+
 const FETCH_RELAY = "/__safari/fetch";
+let customWispConfigured = false;
+
+export function setCustomWisp(enabled) {
+  customWispConfigured = Boolean(enabled);
+}
 const WS_RELAY = "/__safari/ws";
 const RELAY_VERSION = "fetch-v1";
 const BLOCKED_EVENT = "safari-proxy-blocked";
+const WISP_FAILED_EVENT = "safari-wisp-failed";
 const HOP_BY_HOP = new Set([
   "connection",
   "keep-alive",
@@ -65,6 +73,25 @@ function reportBlockedSite(target, cause) {
   view.dispatchEvent(new EventType(BLOCKED_EVENT, { detail: { url: target, host, cause } }));
 }
 
+function reportWispFailure(target, cause) {
+  let host = "";
+  try {
+    host = new URL(target).hostname.toLowerCase();
+  } catch {
+    return;
+  }
+  if (!host || typeof window === "undefined") return;
+  let view = window;
+  try {
+    if (window.top && window.top !== window && window.top.document) view = window.top;
+  } catch {
+    view = window;
+  }
+  const EventType = view.CustomEvent || globalThis.CustomEvent;
+  if (typeof EventType !== "function") return;
+  view.dispatchEvent(new EventType(WISP_FAILED_EVENT, { detail: { url: target, host, cause } }));
+}
+
 async function hasRelay() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
@@ -83,11 +110,14 @@ async function hasRelay() {
   }
 }
 
-function headerValue(headers, name) {
+function headerValue(headers, name, preserveCase = false) {
   const wanted = name.toLowerCase();
   for (const pair of headers || []) {
     if (!Array.isArray(pair) || pair.length < 2) continue;
-    if (String(pair[0]).toLowerCase() === wanted) return String(pair[1]).trim().toLowerCase();
+    if (String(pair[0]).toLowerCase() === wanted) {
+      const value = String(pair[1]).trim();
+      return preserveCase ? value : value.toLowerCase();
+    }
   }
   return "";
 }
@@ -137,10 +167,18 @@ export default class SafariProxyTransport {
 
   constructor(options = {}) {
     this.options = options;
+    this.wispUrl = typeof options?.wisp === "string" ? options.wisp : "";
+    // A saved or build-time Wisp URL sends Discord traffic through Wisp even
+    // when it shares this site's origin (for example, the Worker /wisp/ path).
+    this.discordViaWisp = customWispConfigured;
     this.fallback = null;
     this.fallbackInit = null;
     this.fallbackReady = false;
     this.relay = false;
+    // ChemicalJS fetches favicons and other data through transport.client.fetch.
+    this.client = {
+      fetch: (input, init) => this.clientFetch(input, init),
+    };
   }
 
   async ensureFallback() {
@@ -148,7 +186,7 @@ export default class SafariProxyTransport {
     if (!this.fallbackInit) {
       this.fallbackInit = (async () => {
         const { default: RealEpoxyTransport } = await import("@safari-proxy/epoxy-real");
-        const fallback = new RealEpoxyTransport(this.options);
+        const fallback = new RealEpoxyTransport({ ...this.options, wisp: this.wispUrl });
         await fallback.init();
         this.fallback = fallback;
         this.fallbackReady = true;
@@ -163,19 +201,39 @@ export default class SafariProxyTransport {
 
   async init() {
     this.relay = await hasRelay();
-    if (this.relay) {
-      this.ready = true;
-      return;
+    // A Wisp server on another origin can carry Discord traffic when Workers
+    // VPC is off. Without a relay, Wisp is the only transport for everything.
+    if (!this.relay || this.discordViaWisp) {
+      this.fallbackReady = await this.ensureFallback();
     }
-    this.fallbackReady = await this.ensureFallback();
-    this.ready = this.fallbackReady;
+    this.ready = this.relay || this.fallbackReady;
     if (!this.ready) throw new Error("No proxy transport is available.");
   }
 
+  useWisp(remote) {
+    if (!this.relay) return true;
+    return this.discordViaWisp && isDiscordHost(remote?.hostname || "");
+  }
+
   async request(remote, method, body, headers, signal) {
-    if (!this.relay) {
-      if (!this.fallback) throw new Error("No proxy transport is available.");
-      return this.fallback.request(remote, method, body, headers, signal);
+    if (this.useWisp(remote)) {
+      const failPage = () => {
+        if (isPageNavigation(headers)) reportWispFailure(remote.href, "wisp");
+      };
+      if (!this.fallbackReady && !(await this.ensureFallback())) {
+        failPage();
+        throw new Error("Wisp server is not available.");
+      }
+      if (!this.fallback) {
+        failPage();
+        throw new Error("Wisp server is not available.");
+      }
+      try {
+        return await this.fallback.request(remote, method, body, headers, signal);
+      } catch (error) {
+        failPage();
+        throw error;
+      }
     }
 
     const target = String(remote?.href ?? remote);
@@ -235,13 +293,20 @@ export default class SafariProxyTransport {
   }
 
   connect(url, protocols, requestHeaders, onopen, onmessage, onclose, onerror) {
-    if (!this.relay) {
-      if (!this.fallback) {
-        onerror("No proxy transport is available.");
+    let target;
+    try {
+      target = new URL(url?.href ?? url);
+    } catch {
+      onerror("Invalid WebSocket URL.");
+      return [() => {}, () => {}];
+    }
+    if (this.useWisp(target)) {
+      if (!this.fallbackReady || !this.fallback) {
+        onerror("Wisp server is not available.");
         return [() => {}, () => {}];
       }
       return this.fallback.connect(
-        url,
+        target,
         protocols,
         requestHeaders,
         onopen,
@@ -250,7 +315,115 @@ export default class SafariProxyTransport {
         onerror,
       );
     }
-    return this.connectViaRelay(url, protocols, requestHeaders, onopen, onmessage, onclose, onerror);
+    if (!this.relay) {
+      onerror("No proxy transport is available.");
+      return [() => {}, () => {}];
+    }
+    return this.connectViaRelay(target, protocols, requestHeaders, onopen, onmessage, onclose, onerror);
+  }
+
+  async clientFetch(input, init = {}) {
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
+    let target;
+    try {
+      target = new URL(String(rawUrl), typeof location !== "undefined" ? location.href : undefined);
+    } catch {
+      throw new TypeError("Invalid URL");
+    }
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      throw new TypeError("Unsupported URL");
+    }
+    if (typeof location !== "undefined" && target.origin === location.origin) {
+      return fetch(target.href, init);
+    }
+
+    let method = String(init.method || "GET").toUpperCase();
+    let body = init.body ?? null;
+    if (
+      body != null &&
+      typeof body !== "string" &&
+      !(body instanceof ArrayBuffer) &&
+      !ArrayBuffer.isView(body) &&
+      typeof Blob !== "undefined" &&
+      body instanceof Blob
+    ) {
+      body = await body.arrayBuffer();
+    }
+    const rawHeaders = [];
+    try {
+      new Headers(init.headers || undefined).forEach((value, key) => rawHeaders.push([key, value]));
+    } catch {
+      // Keep the request without the unreadable headers.
+    }
+
+    const redirect = init.redirect || "follow";
+    const maxRedirects = redirect === "manual" ? 0 : 20;
+    let res;
+    for (let i = 0; ; i += 1) {
+      res = await this.request(target, method, body, rawHeaders, init.signal);
+      const status = Number(res?.status) || 0;
+      const isRedirect = [301, 302, 303, 307, 308].includes(status);
+      if (!isRedirect || redirect !== "follow") break;
+      const location = headerValue(res.headers, "location", true);
+      if (!location || i >= maxRedirects) throw new TypeError("Failed to fetch");
+      if (res.body && typeof res.body.cancel === "function") {
+        try {
+          await res.body.cancel();
+        } catch {}
+      }
+      let next;
+      try {
+        next = new URL(location, target.href);
+      } catch {
+        throw new TypeError("Failed to fetch");
+      }
+      if (next.protocol !== "http:" && next.protocol !== "https:") {
+        throw new TypeError("Failed to fetch");
+      }
+      if (next.origin !== target.origin) {
+        for (let j = rawHeaders.length - 1; j >= 0; j -= 1) {
+          const key = String(rawHeaders[j][0]).toLowerCase();
+          if (key === "authorization" || key === "cookie" || key === "proxy-authorization") {
+            rawHeaders.splice(j, 1);
+          }
+        }
+      }
+      if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
+        method = "GET";
+        body = null;
+        for (let j = rawHeaders.length - 1; j >= 0; j -= 1) {
+          const key = String(rawHeaders[j][0]).toLowerCase();
+          if (key === "content-type" || key === "content-length" || key === "transfer-encoding") {
+            rawHeaders.splice(j, 1);
+          }
+        }
+      }
+      target = next;
+    }
+
+    const status = Number(res?.status);
+    if (redirect === "error" && [301, 302, 303, 307, 308].includes(status)) {
+      throw new TypeError("Failed to fetch");
+    }
+    const headers = new Headers();
+    for (const pair of Array.isArray(res?.headers) ? res.headers : []) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const key = String(pair[0]);
+      if (key.toLowerCase() === "set-cookie") continue;
+      try {
+        headers.append(key, String(pair[1]));
+      } catch {
+        // Skip header values the browser will not accept.
+      }
+    }
+    const responseStatus = Number.isInteger(status) && status >= 200 && status <= 599 ? status : 200;
+    const emptyBody =
+      responseStatus === 204 || responseStatus === 205 || responseStatus === 304 || method === "HEAD";
+    return new Response(emptyBody ? null : (res?.body ?? null), {
+      status: responseStatus,
+      statusText: typeof res?.statusText === "string" ? res.statusText : "",
+      headers,
+    });
   }
 
   connectViaRelay(url, protocols, requestHeaders, onopen, onmessage, onclose, onerror) {

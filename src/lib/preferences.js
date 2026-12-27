@@ -77,6 +77,26 @@ export function normalizeWebUrl(value) {
   }
 }
 
+export function normalizeWispUrl(value) {
+  const text = String(value ?? "").trim();
+  if (!text || text.length > 2048 || /\s/.test(text)) return "";
+  try {
+    const url = new URL(text);
+    if (url.protocol !== "wss:" && url.protocol !== "ws:") return "";
+    if (
+      url.protocol === "ws:" &&
+      typeof location !== "undefined" &&
+      location.protocol === "https:"
+    ) {
+      return "";
+    }
+    if (!url.hostname) return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
 export function urlKey(value) {
   const normalized = normalizeWebUrl(value);
   if (!normalized) return "";
@@ -133,6 +153,8 @@ function cleanIcon(value) {
 
 export function loadPreferences() {
   const raw = readStored(PREFS_KEY);
+  const hasWispUrl =
+    Boolean(raw) && typeof raw === "object" && Object.prototype.hasOwnProperty.call(raw, "wispUrl");
   const theme =
     raw?.theme === "light" || raw?.theme === "dark" || raw?.theme === "system"
       ? raw.theme
@@ -141,6 +163,9 @@ export function loadPreferences() {
   const sidebar = raw?.sidebar && typeof raw.sidebar === "object" ? raw.sidebar : {};
   return {
     theme,
+    // null means no saved choice, so VITE_WISP_URL can apply.
+    // "" means the user turned Wisp off, even when VITE_WISP_URL is set.
+    wispUrl: !hasWispUrl || raw.wispUrl === null ? null : normalizeWispUrl(raw.wispUrl),
     newTab: {
       background: cleanBackground(newTab.background),
       greeting: typeof newTab.greeting === "string" ? newTab.greeting.slice(0, 40) : "",

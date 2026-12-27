@@ -1,5 +1,6 @@
 import { isLocal, isPublic } from "@cryosleep/wisp/server";
 import { handle as handleWisp } from "@cryosleep/wisp/workers";
+import { isDiscordHost } from "../src/lib/discord-hosts.js";
 
 // The web proxy needs standard web ports. Other services are not relayed.
 const WEB_PORTS = new Set([80, 443, 8080, 8443]);
@@ -29,22 +30,8 @@ const BLOCK_BODY_LIMIT = 512;
 // Worker to send Discord requests through your Cloudflare Tunnel instead of
 // Cloudflare's shared Worker fetch address. See the README.
 const VPC_BINDING = "VPC_EGRESS";
-// Only these hosts use the VPC tunnel. Other sites stay on Cloudflare fetch,
+// Only Discord hosts use the VPC tunnel. Other sites stay on Cloudflare fetch,
 // so a public proxy cannot use the tunnel to reach its local network.
-const VPC_HOSTS = [
-  "discord.com",
-  "discord.gg",
-  "discordapp.com",
-  "discordapp.net",
-  "discord.media",
-  "discordcdn.com",
-  "discord.co",
-  "dis.gd",
-  "discordactivities.com",
-  "discordsays.com",
-  "discordpartygames.com",
-  "discord-activities.com",
-];
 
 function isWispPath(pathname) {
   return pathname === "/wisp" || pathname.startsWith("/wisp/");
@@ -63,11 +50,6 @@ function originAllowed(request, url, env) {
 
 function normalizeHost(host) {
   return String(host).toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-}
-
-function isDiscordHost(host) {
-  const name = normalizeHost(host);
-  return VPC_HOSTS.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
 }
 
 function vpcBinding(env) {

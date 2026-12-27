@@ -23,17 +23,14 @@
     isWebUrl,
     loadFavorites,
     loadPreferences,
+    normalizeWispUrl,
     saveFavorites,
     savePreferences,
   } from "./lib/preferences.js";
   import { isEditableTarget, siteCompatPlugins } from "./lib/site-compat.js";
+  import { setCustomWisp } from "./lib/proxy-transport.js";
 
   const READING_KEY = "safari-proxy:reading-list";
-  const wispUrl =
-    import.meta.env.VITE_WISP_URL ||
-    (typeof location !== "undefined"
-      ? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/wisp/`
-      : "");
 
   function makeId() {
     return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -65,6 +62,16 @@
   let adblockStats = $state({ blocked: 0 });
   let readingList = $state(loadReadingList());
   let preferences = $state(loadPreferences());
+  const envWispUrl = normalizeWispUrl(import.meta.env.VITE_WISP_URL);
+  const savedWispUrl =
+    preferences.wispUrl === null ? null : normalizeWispUrl(preferences.wispUrl);
+  const activeWispUrl = savedWispUrl !== null ? savedWispUrl : envWispUrl;
+  setCustomWisp(Boolean(activeWispUrl));
+  const wispUrl =
+    activeWispUrl ||
+    (typeof location !== "undefined"
+      ? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/wisp/`
+      : "");
   let favorites = $state(loadFavorites());
   let settingsOpen = $state(false);
   let settingsSection = $state("appearance");
@@ -139,6 +146,7 @@
       if (!ready) bootFailed = true;
     }, 15000);
     window.addEventListener("safari-proxy-blocked", handleProxyBlocked);
+    window.addEventListener("safari-wisp-failed", handleWispFailed);
     window.addEventListener("safari-popup-blocked", handlePopupBlocked);
     window.__safariShell = true;
     darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -212,6 +220,7 @@
     clearTimeout(loadTimer);
     clearTimeout(bootTimer);
     window.removeEventListener("safari-proxy-blocked", handleProxyBlocked);
+    window.removeEventListener("safari-wisp-failed", handleWispFailed);
     window.removeEventListener("safari-popup-blocked", handlePopupBlocked);
     window.removeEventListener("safari-context-menu", handleFrameContextMenu);
     window.removeEventListener("safari-toggle-fullscreen", toggleFullscreen);
@@ -266,7 +275,9 @@
     contextMenu = null;
     contextReturnFocus = null;
     settingsSection =
-      section === "newtab" || section === "sidebar" ? section : "appearance";
+      section === "newtab" || section === "sidebar" || section === "network"
+        ? section
+        : "appearance";
     settingsOpen = true;
   }
 
@@ -600,6 +611,8 @@
     const target = targetFromProxySrc(failingSrc) || pendingTarget || activeUrl;
     if (!target) return;
     stopLoading();
+    // Keep a specific blocked or Wisp message when the failed frame loads later.
+    if (navError) return;
     setNavError({ target, display: displayTarget(target), reason: "failed" });
   }
 
@@ -614,14 +627,55 @@
     }
     if (!currentHost) return;
     const blockedHost = String(detail.host).toLowerCase();
-    const related =
-      blockedHost === currentHost ||
-      (currentHost.endsWith(`.${blockedHost}`) || blockedHost.endsWith(`.${currentHost}`));
-    if (!related) return;
+    if (!hostsRelated(blockedHost, currentHost)) return;
     if (navError?.reason === "blocked" && navError?.target === activeUrl) return;
     stopLoading();
     pendingTarget = activeUrl;
     setNavError({ target: activeUrl, display: displayTarget(activeUrl), reason: "blocked" });
+  }
+
+  function hostsRelated(a, b) {
+    const left = String(a || "").toLowerCase();
+    const right = String(b || "").toLowerCase();
+    if (!left || !right) return false;
+    return (
+      left === right || left.endsWith(`.${right}`) || right.endsWith(`.${left}`)
+    );
+  }
+
+  function handleWispFailed(event) {
+    const detail = event?.detail || {};
+    const failedUrl = String(detail.url || "");
+    let failedHost = String(detail.host || "").toLowerCase();
+    if (!failedHost && failedUrl) {
+      try {
+        failedHost = new URL(failedUrl).hostname.toLowerCase();
+      } catch {
+        return;
+      }
+    }
+    if (!failedHost) return;
+    const candidates = [
+      activeUrl,
+      pendingTarget,
+      targetFromProxySrc(activeIframe()?.getAttribute("src") || ""),
+    ].filter(Boolean);
+    const related = candidates.some((candidate) => {
+      let value = String(candidate);
+      if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
+      try {
+        return hostsRelated(new URL(value).hostname, failedHost);
+      } catch {
+        return false;
+      }
+    });
+    if (!related) return;
+    const target = failedUrl || activeUrl || pendingTarget;
+    if (!target) return;
+    if (navError?.reason === "wisp" && navError?.target === target) return;
+    stopLoading();
+    pendingTarget = target;
+    setNavError({ target, display: displayTarget(target), reason: "wisp" });
   }
 
   function handleTabChange(url, tab) {
@@ -1522,6 +1576,27 @@
                   </button>
                   <button type="button" class="nav-error-button" onclick={retryNavigation}>
                     Try Again
+                  </button>
+                </div>
+              {:else if navError.reason === "wisp"}
+                <p class="nav-error-text">
+                  Safari can’t open the page “{navError.display}” because the Wisp server in
+                  Settings &gt; Network did not answer. Check the address, or leave the field
+                  empty to turn Wisp off.
+                </p>
+                <div class="nav-error-actions">
+                  <button type="button" class="nav-error-button primary" onclick={retryNavigation}>
+                    Try Again
+                  </button>
+                  <button
+                    type="button"
+                    class="nav-error-button"
+                    onclick={() => {
+                      setNavError(null);
+                      openSettings("network");
+                    }}
+                  >
+                    Wisp Settings
                   </button>
                 </div>
               {:else}
