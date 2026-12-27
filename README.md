@@ -112,8 +112,8 @@ Worker locally, run `npm run preview:worker` and open the printed URL.
 
 **Deploy from GitHub:**
 
-In the Cloudflare dashboard, go to **Workers & Pages**, create a Worker, and
-connect this GitHub repo. Use these settings:
+In the Cloudflare dashboard, go to **Workers & Pages**, create a Worker named
+`safari`, and connect this GitHub repo. Use these settings:
 
 - Build command: `npm run build`
 - Deploy command: `npx wrangler deploy`
@@ -121,10 +121,15 @@ connect this GitHub repo. Use these settings:
 The Worker reads `wrangler.jsonc`. Static files come from `dist/`, and the Worker
 script in `worker/index.js` handles `/__safari/*` and `/wisp/`.
 
+If `wrangler.jsonc` has the Workers VPC binding, the default Workers Builds API
+token cannot deploy it. The build succeeds, then the deploy fails with error
+10196. See [Use Workers VPC for Discord](#use-workers-vpc-for-discord) to add
+the missing token permission or to deploy from your computer.
+
 **Cloudflare Pages:** a Pages site only serves the static files from `dist/`. It
 does not run the relays or the Wisp tunnel. To use Pages, deploy this Worker (or
 another Wisp server) and set `VITE_WISP_URL` to its Wisp URL, for example
-`wss://safari-proxy.example.workers.dev/wisp/`. `VITE_WISP_URL` is a build-time
+`wss://safari.example.workers.dev/wisp/`. `VITE_WISP_URL` is a build-time
 variable. Set it in the Pages build settings, not in a committed file. If a
 separate Worker serves the tunnel for a Pages site, set the `ALLOWED_ORIGINS`
 variable on that Worker to the Pages origin, for example
@@ -171,7 +176,8 @@ Cloudflare fetch.
      **Bindings**, and add a **VPC Network** binding named `VPC_EGRESS` for
      your tunnel. Keep the same block in `wrangler.jsonc` before the next
      GitHub or Wrangler deploy, because a deploy can replace bindings that
-     exist only in the dashboard.
+     exist only in the dashboard. Use the supported `vpc_networks` block in
+     `wrangler.jsonc`; `unsafe` bindings are experimental and can change.
 3. Open your Safari site and load `https://discord.com/`. To check that the
    binding is active, open `https://<your-worker>/__safari/fetch` in a browser.
    The page shows `VPC binding for Discord hosts` when the binding is set.
@@ -186,9 +192,34 @@ Notes:
 - The tunnel must show **Connected** in the Cloudflare dashboard before you
   test. Keep the tunnel device on while you use the proxy. If the tunnel
   stops, Discord requests fail with "Could not reach this website."
-- Deploying a Worker with a direct tunnel binding needs the **Connectivity
-  Directory Admin** role on the Cloudflare account. Without it, the deploy
-  fails with error 10196.
+- Deploying a Worker with a VPC Network binding to a tunnel needs the
+  **Connectivity Directory Admin** role on the Cloudflare account.
+  **Connectivity Directory Bind** is not enough for tunnel bindings. If you
+  use an API token, add **Account** > **Connectivity Directory** > **Admin**
+  to the token (plus **Workers Scripts** > **Edit**).
+- Workers Builds uses its own user API token, and that token does not have the
+  Connectivity Directory Admin permission by default. With the VPC binding in
+  `wrangler.jsonc`, a GitHub build passes but the deploy step fails with error
+  10196. To fix it:
+  1. Open the Worker in the Cloudflare dashboard and go to **Settings** >
+     **Build** > **API token**. Open the token listed there, or select
+     **Create new token**.
+  2. Go to **My Profile** > **API Tokens** and edit that token. Add:
+     - **Account** > **Connectivity Directory** > **Admin**
+     - **Account** > **Workers Scripts** > **Edit**
+     - **Account** > **Account Settings** > **Read**
+     - **User** > **User Details** > **Read** and **Memberships** > **Read**
+     - **Zone** > **Workers Routes** > **Edit** for all zones on the account
+       (needed for routes and custom domains)
+  3. Save the token, then select **Retry build** on the latest build.
+- To deploy from your computer instead, run `npx wrangler login` and
+  `npm run deploy`. Your Cloudflare user needs Connectivity Directory Admin.
+  Later GitHub pushes still need the build token permission above.
+- To publish the site without Workers VPC, remove the `VPC_EGRESS` binding in
+  the Cloudflare dashboard and remove the `vpc_networks` block from
+  `wrangler.jsonc`, then push. Discord then stays blocked on Cloudflare
+  Workers, but all other sites and GitHub deploys work without the extra
+  permission.
 - The proxy relays HTTP and WebSocket requests. Discord voice chat uses UDP,
   so voice chat does not work through the proxy.
 - ChromeOS cannot run `cloudflared` in the browser. Use another device in your
