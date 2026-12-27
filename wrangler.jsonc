@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "safari-proxy",
+  "name": "safari",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-26",
   "assets": {
@@ -11,14 +11,11 @@
   },
   // Workers VPC Network binding for Discord. See README,
   // "Use Workers VPC for Discord".
-"unsafe": {
-
-    "bindings": [
-      {
-        "name": "VPC_EGRESS",
-        "type": "vpc_network",
-        "tunnel_id": "7635f6f9-348b-4b89-88f5-075ae998fe92"
-      }
-    ]
-  }
+  "vpc_networks": [
+    {
+      "binding": "VPC_EGRESS",
+      "tunnel_id": "7635f6f9-348b-4b89-88f5-075ae998fe92",
+      "remote": true
+    }
+  ]
 }
