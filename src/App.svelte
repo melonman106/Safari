@@ -82,6 +82,8 @@
   let privacyOpen = $state(false);
   let addressFocused = $state(false);
   let loading = $state(false);
+  let fullscreen = $state(false);
+  let fullscreenExitAt = 0;
 
   let toastMessage = $state("");
   let toastCounter = $state(0);
@@ -146,6 +148,10 @@
       darkQuery.addEventListener?.("change", handleSchemeChange);
     }
     window.addEventListener("safari-context-menu", handleFrameContextMenu);
+    window.addEventListener("safari-toggle-fullscreen", toggleFullscreen);
+    window.addEventListener("safari-frame-escape", handleFrameEscape);
+    window.addEventListener("fullscreenchange", handleFullscreenChange);
+    window.addEventListener("webkitfullscreenchange", handleFullscreenChange);
     window.addEventListener("resize", dismissContextMenu);
     window.addEventListener("blur", dismissContextMenu);
   });
@@ -211,6 +217,10 @@
     window.removeEventListener("safari-proxy-blocked", handleProxyBlocked);
     window.removeEventListener("safari-popup-blocked", handlePopupBlocked);
     window.removeEventListener("safari-context-menu", handleFrameContextMenu);
+    window.removeEventListener("safari-toggle-fullscreen", toggleFullscreen);
+    window.removeEventListener("safari-frame-escape", handleFrameEscape);
+    window.removeEventListener("fullscreenchange", handleFullscreenChange);
+    window.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
     window.removeEventListener("resize", dismissContextMenu);
     window.removeEventListener("blur", dismissContextMenu);
     try {
@@ -345,6 +355,14 @@
     }
   }
 
+  function fullscreenMenuItem() {
+    return {
+      label: fullscreen ? "Exit Fullscreen" : "Enter Fullscreen",
+      icon: fullscreen ? "fullscreen-exit" : "fullscreen",
+      action: () => toggleFullscreen(),
+    };
+  }
+
   function handleAppContextMenu(event) {
     if (event.defaultPrevented || settingsOpen) return;
     const target = event.target instanceof Element ? event.target : null;
@@ -405,6 +423,8 @@
           action: () => removeHistory(id),
         });
       }
+      items.push({ separator: true });
+      items.push(fullscreenMenuItem());
       openContextMenu(x, y, items);
       return;
     }
@@ -414,6 +434,7 @@
       items.push({ label: "Reload Page", icon: "reload", action: () => reloadPage() });
     }
     items.push({ separator: true });
+    items.push(fullscreenMenuItem());
     items.push({
       label: "Customize New Tab…",
       icon: "image",
@@ -501,6 +522,8 @@
         action: press(() => copyText(activeUrl, "Link copied")),
       });
     }
+    push({ separator: true });
+    push(fullscreenMenuItem());
     while (items.length && items[items.length - 1].separator) items.pop();
     if (!items.length) return;
     openContextMenu(Number(detail.x) || 0, Number(detail.y) || 0, items);
@@ -1027,7 +1050,73 @@
     showToast(copied ? message : "Could not copy");
   }
 
+  function nativeFullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  function enterFullscreenMode() {
+    const root = document.documentElement;
+    const canRequest =
+      typeof root.requestFullscreen === "function" ||
+      typeof root.webkitRequestFullscreen === "function";
+    if (!canRequest) {
+      showToast("Fullscreen is not available in this browser");
+      return;
+    }
+    fullscreen = true;
+    closePopovers();
+    try {
+      if (nativeFullscreenElement()) return;
+      if (typeof root.requestFullscreen === "function") {
+        const result = root.requestFullscreen({ navigationUI: "hide" });
+        result?.catch?.(() => {});
+      } else {
+        root.webkitRequestFullscreen();
+      }
+    } catch {
+      // Keep the in-app fullscreen layout when native fullscreen is not available.
+    }
+  }
+
+  function exitFullscreenMode() {
+    fullscreen = false;
+    try {
+      if (!nativeFullscreenElement()) return;
+      if (typeof document.exitFullscreen === "function") {
+        const result = document.exitFullscreen();
+        result?.catch?.(() => {});
+      } else if (typeof document.webkitExitFullscreen === "function") {
+        document.webkitExitFullscreen();
+      }
+    } catch {
+      // The browser may have left fullscreen already.
+    }
+  }
+
+  function toggleFullscreen() {
+    if (fullscreen) exitFullscreenMode();
+    else enterFullscreenMode();
+  }
+
+  function handleFrameEscape() {
+    if (fullscreen && !nativeFullscreenElement()) exitFullscreenMode();
+  }
+
+  function handleFullscreenChange() {
+    const active = Boolean(nativeFullscreenElement());
+    if (!active && fullscreen) fullscreenExitAt = Date.now();
+    fullscreen = active;
+  }
+
   function handleGlobalKeydown(event) {
+    if (event.key === "F11" || event.code === "F11") {
+      event.preventDefault();
+      if (event.repeat) return;
+      // Some browsers finish leaving native fullscreen before the F11 keydown arrives.
+      if (!fullscreen && Date.now() - fullscreenExitAt < 400) return;
+      toggleFullscreen();
+      return;
+    }
     if (event.key !== "Escape") return;
     if (contextMenu) {
       event.preventDefault();
@@ -1042,6 +1131,11 @@
     if (shareOpen || privacyOpen || overviewOpen || sidebarOpen || tabMenu) {
       event.preventDefault();
       closeTransient();
+      return;
+    }
+    if (fullscreen) {
+      event.preventDefault();
+      exitFullscreenMode();
     }
   }
 </script>
@@ -1064,7 +1158,12 @@
   searchEngine={searchEngines.duckduckgo}
   onchange={handleTabChange}
 >
-  <div class="safari" data-loading={loading || undefined} oncontextmenu={handleAppContextMenu}>
+  <div
+    class="safari"
+    class:fullscreen={fullscreen}
+    data-loading={loading || undefined}
+    oncontextmenu={handleAppContextMenu}
+  >
     <header class="chrome" inert={settingsOpen || undefined}>
       <div class="toolbar">
         <div class="toolbar-left">
@@ -1269,6 +1368,17 @@
             title="Tab Overview"
           >
             <Icon name="tabs" size={18} />
+          </button>
+
+          <button
+            type="button"
+            class="tool-icon fullscreen-toggle"
+            onclick={toggleFullscreen}
+            aria-label="Enter Fullscreen"
+            aria-pressed={fullscreen}
+            title="Enter Fullscreen (F11)"
+          >
+            <Icon name="fullscreen" size={17} stroke={1.9} />
           </button>
 
           <button

@@ -113,6 +113,10 @@
   {:else if name === "search"}
     <circle cx="11" cy="11" r="6.5" />
     <path d="m16 16 4.2 4.2" />
+  {:else if name === "fullscreen"}
+    <path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" />
+  {:else if name === "fullscreen-exit"}
+    <path d="M4.5 9H9V4.5M19.5 9H15V4.5M4.5 15H9v4.5M19.5 15H15v4.5" />
   {:else if name === "upload"}
     <path d="M12 15V4.5M8.4 8 12 4.4 15.6 8" />
     <path d="M5 14.75v3.5A2.25 2.25 0 0 0 7.25 20.5h9.5A2.25 2.25 0 0 0 19 18.25v-3.5" />
