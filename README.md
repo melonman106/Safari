@@ -144,6 +144,52 @@ variable on that Worker to the Pages origin, for example
 For full raw-socket browsing support, run `npm start` on a Node host, or set
 `VITE_WISP_URL` to a Wisp server outside Cloudflare.
 
+## Use Workers VPC for Discord
+
+Sites such as Discord reject requests from Cloudflare Workers. Workers VPC
+can send those requests through a Cloudflare Tunnel that runs on a device in
+your network. Discord then sees your network's IP address instead of a
+Cloudflare IP address. Workers VPC is free in beta on all Workers plans.
+
+The Worker uses the tunnel only for Discord domains. Other sites still use the
+normal Cloudflare fetch. If no VPC binding is set, all requests use the normal
+Cloudflare fetch.
+
+1. In the [Workers VPC dashboard](https://dash.cloudflare.com/?to=/:account/workers/vpc/tunnels),
+   open **Tunnels** and select **Create**. Follow the commands on the page to
+   install and start `cloudflared` on a device that stays on and can use
+   outbound UDP port 7844. Use `cloudflared` 2025.7.0 or newer. Open the new
+   tunnel and copy its tunnel ID (a UUID).
+2. Add a **VPC Network** binding named `VPC_EGRESS` to the Worker that points
+   to the tunnel. Use one of these ways:
+   - **GitHub web editor:** In your GitHub repo, open `wrangler.jsonc` and
+     select the pencil icon. Remove the `//` marks from the `vpc_networks`
+     block, replace `YOUR_TUNNEL_ID` with your tunnel ID, and commit the
+     change. The Cloudflare GitHub deploy then updates the Worker.
+   - **Cloudflare dashboard:** Open the Worker, go to **Settings** >
+     **Bindings**, and add a **VPC Network** binding named `VPC_EGRESS` for
+     your tunnel. Keep the same block in `wrangler.jsonc` before the next
+     GitHub or Wrangler deploy, because a deploy can replace bindings that
+     exist only in the dashboard.
+3. Open your Safari site and load `https://discord.com/`. To check that the
+   binding is active, open `https://<your-worker>/__safari/fetch` in a browser.
+   The page shows `VPC binding for Discord hosts` when the binding is set.
+
+Notes:
+
+- Use a VPC Network binding. Do not use a VPC Service binding: a Service sends
+  every request to one fixed host and port.
+- Keep the tunnel device on while you use the proxy. If the tunnel stops,
+  Discord requests fail with "Could not reach this website."
+- The proxy relays HTTP and WebSocket requests. Discord voice chat uses UDP,
+  so voice chat does not work through the proxy.
+- ChromeOS cannot run `cloudflared` in the browser. Use another device in your
+  network, the ChromeOS Linux environment, or a browser-based Linux terminal
+  such as GitHub Codespaces. A data-center IP address may also be blocked by
+  Discord.
+- Workers VPC is in beta. If Discord still returns `400 Bad Worker Origin`,
+  open an issue and include the response headers.
+
 ## Limits
 
 **Sites that block Cloudflare Workers:** Some sites reject requests that come
@@ -152,7 +198,9 @@ from a Cloudflare Worker. Discord is one example: it answers the Worker with
 itself is blocked, Safari shows a message with an **Open Directly** button
 instead of a white page. When only a script or an API call is blocked, the
 loaded page stays visible, but some parts of the site may not work. Local
-`npm run dev` does not send the Worker header, so Discord can load there.
+`npm run dev` does not send the Worker header, so Discord can load there. To
+send Discord requests through your own network, see
+[Use Workers VPC for Discord](#use-workers-vpc-for-discord).
 
 **Google sign-in:** Google checks the page origin and browser during sign-in.
 The proxy turns off the browser's FedCM sign-in path in pages and keeps
