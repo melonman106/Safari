@@ -9,14 +9,13 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/wisp", "/wisp/*", "/__safari/*"]
   },
-  // Optional Workers VPC binding for Discord. To turn it on, remove the // marks
-  // and replace YOUR_TUNNEL_ID with your tunnel UUID. See README,
+  // Workers VPC Network binding for Discord. See README,
   // "Use Workers VPC for Discord".
-  // "vpc_networks": [
-  //   {
-  //     "binding": "VPC_EGRESS",
-  //     "tunnel_id": "YOUR_TUNNEL_ID",
-  //     "remote": true
-  //   }
-  // ]
+  "vpc_networks": [
+    {
+      "binding": "VPC_EGRESS",
+      "tunnel_id": "7635f6f9-348b-4b89-88f5-075ae998fe92",
+      "remote": true
+    }
+  ]
 }

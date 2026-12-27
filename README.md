@@ -161,10 +161,10 @@ Cloudflare fetch.
    outbound UDP port 7844. Use `cloudflared` 2025.7.0 or newer. Open the new
    tunnel and copy its tunnel ID (a UUID).
 2. Add a **VPC Network** binding named `VPC_EGRESS` to the Worker that points
-   to the tunnel. Use one of these ways:
+   to the tunnel. `wrangler.jsonc` has this binding with a `tunnel_id`. To use
+   your own tunnel, replace that ID and commit the change:
    - **GitHub web editor:** In your GitHub repo, open `wrangler.jsonc` and
-     select the pencil icon. Remove the `//` marks from the `vpc_networks`
-     block, replace `YOUR_TUNNEL_ID` with your tunnel ID, and commit the
+     select the pencil icon. Set `tunnel_id` to your tunnel ID and commit the
      change. The Cloudflare GitHub deploy then updates the Worker.
    - **Cloudflare dashboard:** Open the Worker, go to **Settings** >
      **Bindings**, and add a **VPC Network** binding named `VPC_EGRESS` for
@@ -179,8 +179,15 @@ Notes:
 
 - Use a VPC Network binding. Do not use a VPC Service binding: a Service sends
   every request to one fixed host and port.
-- Keep the tunnel device on while you use the proxy. If the tunnel stops,
-  Discord requests fail with "Could not reach this website."
+- The tunnel ID is not a secret. The `cloudflared` install token is the
+  secret: never commit it or post it in a public place. Keep it on the device
+  that runs the tunnel.
+- The tunnel must show **Connected** in the Cloudflare dashboard before you
+  test. Keep the tunnel device on while you use the proxy. If the tunnel
+  stops, Discord requests fail with "Could not reach this website."
+- Deploying a Worker with a direct tunnel binding needs the **Connectivity
+  Directory Admin** role on the Cloudflare account. Without it, the deploy
+  fails with error 10196.
 - The proxy relays HTTP and WebSocket requests. Discord voice chat uses UDP,
   so voice chat does not work through the proxy.
 - ChromeOS cannot run `cloudflared` in the browser. Use another device in your
