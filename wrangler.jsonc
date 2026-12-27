@@ -11,11 +11,14 @@
   },
   // Workers VPC Network binding for Discord. See README,
   // "Use Workers VPC for Discord".
-  "vpc_networks": [
-    {
-      "binding": "VPC_EGRESS",
-      "tunnel_id": "7635f6f9-348b-4b89-88f5-075ae998fe92",
-      "remote": true
-    }
-  ]
+"unsafe": {
+
+    "bindings": [
+      {
+        "name": "VPC_EGRESS",
+        "type": "vpc_network",
+        "tunnel_id": "7635f6f9-348b-4b89-88f5-075ae998fe92"
+      }
+    ]
+  }
 }
