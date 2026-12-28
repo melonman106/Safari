@@ -37,6 +37,7 @@
     savePreferences,
   } from "./lib/preferences.js";
   import { isEditableTarget, siteCompatPlugins } from "./lib/site-compat.js";
+  import { installExtensionPowers } from "./lib/extension-powers.js";
   import { IMPORT_NOTE_KEY } from "./lib/site-data.js";
   import { castingSupport } from "./lib/casting.js";
   import { openCastPanel } from "./lib/cast-panel.js";
@@ -126,6 +127,9 @@
     }
   }
 
+  let extensionPowersEngine = null;
+  let extensionPowersCleanup = null;
+
   let activeTab = $derived(tabs?.getActiveTab() ?? null);
   let activeId = $derived(activeTab?.id ?? "");
   let activeUrl = $derived(activeTab?.url ?? "");
@@ -193,6 +197,14 @@
   });
 
   $effect(() => {
+    const engine = ready ? chemical?.extensions : null;
+    if (!engine || engine === extensionPowersEngine) return;
+    extensionPowersEngine = engine;
+    extensionPowersCleanup?.();
+    extensionPowersCleanup = installExtensionPowers(engine);
+  });
+
+  $effect(() => {
     if (ready && importNote) {
       const message = importNote;
       importNote = "";
@@ -249,6 +261,7 @@
   });
 
   onDestroy(() => {
+    extensionPowersCleanup?.();
     clearTimeout(toastTimer);
     clearTimeout(loadTimer);
     clearTimeout(bootTimer);
