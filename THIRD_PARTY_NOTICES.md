@@ -48,6 +48,87 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Chii and chobitsu
+
+- Packages: `chii` 1.15.5, `chobitsu` 1.8.6
+- License: MIT
+- Source: https://github.com/liriliri/chii and https://github.com/liriliri/chobitsu
+- Copyright: 2020-present liriliri
+- Use: embedded Chrome DevTools frontend and page protocol bridge for the DevTools panel. The build copies `chii/public/front_end` to `dist/chii/` and `chobitsu.js` to `dist/chobitsu/`.
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## JSZip
+
+- Package: `jszip` 3.10.2 (installed by `chemicaljs`)
+- License: MIT OR GPL-3.0-or-later (used under MIT)
+- Source: https://github.com/Stuk/jszip
+- Copyright: 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso
+- Use: reads Chrome extension `.crx` and `.zip` packages in the extension engine. The build bundles it in `dist/assets/ExtensionsPlugin-*.js`.
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## SF Symbols icon glyphs
+
+- Source: Apple SF Symbols 27 DMG (`SFSymbolsFallback.otf`) from
+  https://devimages-cdn.apple.com/design/resources/download/SF-Symbols-27.dmg
+- Use: `src/lib/sf-icons.js` contains outline paths extracted from the font and
+  normalized to a 24x24 viewBox for the toolbar and page icons.
+- Note: SF Symbols is an Apple trademark. The symbols and font are licensed by
+  Apple for use only on Apple-branded systems under the SF Symbols license
+  terms. Check Apple's license before you deploy or redistribute this project
+  on other platforms. This project is not endorsed by or affiliated with Apple.
+
+## Liquid Glass search bar reference
+
+- The glass search bar styling in `src/theme.css` is an original implementation
+  inspired by iOS 27 Liquid Glass optics and the following public references:
+  - https://github.com/sdegenaar/liquid_glass_widgets (Flutter widgets, MIT)
+  - https://github.com/yhstef/ios-design-art-director (design guidance)
+- No code from those repositories is bundled. The search bar glass material is
+  built with standard CSS backdrop filters, gradients, borders, and shadows.
+  The rest of the interface uses flat, solid colors.
+
 ## Other build dependencies
 
 Svelte, Vite, and other packages used at build time remain under their own

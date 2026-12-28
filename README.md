@@ -11,7 +11,13 @@ It uses Scramjet and the Chemical tab system, wrapped in a macOS Safari-style in
 - Tab Overview with tab cards, close buttons, and a New Tab tile
 - Share menu with Copy Link, Reading List, and Open in New Tab
 - Fullscreen button (top bar only): press the backtick key, click the fullscreen button, or use the right-click menu to hide the toolbar and tab bar; press the backtick key or Esc to show them again. This hides the top bar without changing the browser window.
+- Chrome DevTools on the active proxied page: click the DevTools button in the toolbar, right-click the page or frame, or press Alt+Shift+D. F12, Ctrl+Shift+I, and Cmd+Opt+I also work when the browser passes those reserved keys to the page. The docked panel uses the Chrome DevTools frontend through Chii and chobitsu; drag its left edge to resize, and click its close button to hide it.
+- Flat, solid-color interface with a translucent Liquid Glass search bar: solid toolbar, tabs, start page, sidebar, overview, settings, and menus in light and dark mode, with increased contrast, reduced transparency, and reduced motion fallbacks. New Tab background presets are solid colors.
+- Toolbar and page icons use SF Symbols glyph outlines extracted from Apple's SF Symbols 27 font, with no icon font download needed at runtime.
 - Ad and tracker blocking with a live blocked-request count
+- Chrome extensions: install from a .crx or .zip file, or from the Chrome Web Store, in Settings → Extensions (or the toolbar Extensions menu). Open, enable, disable, and remove extensions there; extension popups open in a flat popup panel. Extensions run inside this browser and are not sandboxed, so install only extensions you trust. Site data export does not include installed extensions.
+- Casting: the toolbar Cast button (or More → Cast… on narrow windows) lists the videos and audio on the active page. Each Cast button opens the browser's own Cast or AirPlay picker through the Remote Playback API or Safari AirPlay; no Cast SDK is used. A player inside an embedded frame needs its own Cast or AirPlay button.
+- Site data export and import: Settings → Data saves settings, Favorites, Reading List, history, and open tabs to a JSON file, and imports a file on another browser or device. Import replaces the current site data and reloads the page. Installed extensions and the proxy cache are not included.
 - Drag-to-reorder tabs, a right-click tab menu for pinning, duplicating, and closing tabs, and saved sessions
 - Private, local-only autocomplete from Favorites, open tabs, Reading List, and History
 
@@ -254,11 +260,14 @@ Autocomplete sends no keystrokes to Google or any other search service.
 
 ## Stack
 
-- [ChemicalJS](https://github.com/chemicaljs/chemical) 3.4
+- [ChemicalJS](https://github.com/chemicaljs/chemical) 3.4, with [JSZip](https://github.com/Stuk/jszip) 3.10 for extension packages
+- [Chii](https://github.com/liriliri/chii) and [chobitsu](https://github.com/liriliri/chobitsu) for embedded Chrome DevTools
 - Svelte 5 and Vite
 - [@cryosleep/wisp](https://cryosleep.dev/docs/wisp/) for the Cloudflare Workers tunnel
 
 ## Licenses
 
-ChemicalJS and Scramjet are AGPL-3.0-only. See
+ChemicalJS and Scramjet are AGPL-3.0-only. Chii and chobitsu are MIT. JSZip is
+MIT or GPL-3.0-or-later (used under MIT). SF Symbols is an Apple trademark and
+its glyphs are subject to Apple's SF Symbols license; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for license texts and credits.

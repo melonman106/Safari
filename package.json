@@ -18,6 +18,8 @@
   "dependencies": {
     "@cryosleep/wisp": "^0.1.2",
     "chemicaljs": "3.4.0",
+    "chii": "^1.15.5",
+    "chobitsu": "^1.8.6",
     "svelte": "^5.56.1"
   },
   "devDependencies": {
