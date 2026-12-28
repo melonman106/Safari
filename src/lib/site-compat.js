@@ -391,6 +391,27 @@ function installFullscreenShortcut(context) {
 
   const handler = (event) => {
     if (!event || event.repeat) return;
+    const altDevtoolsShortcut =
+      event.altKey &&
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.code === "KeyD" &&
+      !isEditableTarget(eventTargetElement(event));
+    const devtoolsShortcut =
+      altDevtoolsShortcut ||
+      event.key === "F12" ||
+      ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyI") ||
+      (event.metaKey && event.altKey && event.code === "KeyI");
+    if (devtoolsShortcut) {
+      try {
+        event.preventDefault();
+      } catch {
+        // Keep going so the shell still toggles developer tools.
+      }
+      notifyShell("safari-toggle-devtools");
+      return;
+    }
     if (event.key === "`" || event.code === "Backquote") {
       if (
         event.ctrlKey ||

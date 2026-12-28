@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,14 @@ function copyProxyRuntime(outDir) {
     mkdirSync(path.dirname(target), { recursive: true });
     copyFileSync(from, target);
   }
+
+  // Chrome DevTools frontend (Chii) and the in-page protocol agent (chobitsu)
+  // for the built-in Developer Tools panel.
+  const chiiDir = path.join(packageDir("chii/package.json"), "public", "front_end");
+  cpSync(chiiDir, path.join(outDir, "chii"), { recursive: true });
+  const chobitsuDir = path.join(outDir, "chobitsu");
+  mkdirSync(chobitsuDir, { recursive: true });
+  copyFileSync(require.resolve("chobitsu"), path.join(chobitsuDir, "chobitsu.js"));
 }
 
 function chemicalStaticRuntime() {
@@ -57,6 +65,11 @@ export default defineConfig({
         replacement: safariTransportPath,
       },
     ],
+  },
+  optimizeDeps: {
+    // ChemicalJS ships its extension engine as source. Pre-bundle its zip
+    // reader so the CommonJS build gets a default export in dev.
+    include: ["jszip"],
   },
   server: {
     host: "0.0.0.0",

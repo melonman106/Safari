@@ -12,7 +12,17 @@
     Tabs,
   } from "chemicaljs/tabs";
   import searchEngines from "chemicaljs/searchEngines";
+  import {
+    ExtensionBadge,
+    ExtensionIcon,
+    ExtensionList,
+    ExtensionName,
+    Extensions,
+    ExtensionsMenu,
+    ExtensionsTrigger,
+  } from "chemicaljs/extensions";
   import Icon from "./lib/Icon.svelte";
+  import ExtensionPopupHost from "./lib/ExtensionPopupHost.svelte";
   import StartPage from "./lib/StartPage.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import TabOverview from "./lib/TabOverview.svelte";
@@ -27,6 +37,9 @@
     savePreferences,
   } from "./lib/preferences.js";
   import { isEditableTarget, siteCompatPlugins } from "./lib/site-compat.js";
+  import { IMPORT_NOTE_KEY } from "./lib/site-data.js";
+  import { castingSupport } from "./lib/casting.js";
+  import { openCastPanel } from "./lib/cast-panel.js";
 
   const READING_KEY = "safari-proxy:reading-list";
   const wispUrl =
@@ -80,6 +93,13 @@
   let overviewOpen = $state(false);
   let shareOpen = $state(false);
   let privacyOpen = $state(false);
+  let castOpen = $state(false);
+  let moreOpen = $state(false);
+  let castSupported = $state(false);
+  let extensionsUi = $state();
+  let extensionsAnchor = $state();
+  let importNote = $state("");
+  let castPanel = null;
   let addressFocused = $state(false);
   let loading = $state(false);
   let fullscreen = $state(false);
@@ -110,6 +130,7 @@
   let activeId = $derived(activeTab?.id ?? "");
   let activeUrl = $derived(activeTab?.url ?? "");
   let showStart = $derived(!activeUrl);
+  let devtoolsOpen = $derived(Boolean(tabs?.isDevtoolsOpen?.(activeId)));
   let tabList = $derived(tabs?.getTabs() ?? []);
   let historyList = $derived(tabs?.getHistory() ?? []);
   let activeInReading = $derived(
@@ -148,9 +169,20 @@
     }
     window.addEventListener("safari-context-menu", handleFrameContextMenu);
     window.addEventListener("safari-toggle-fullscreen", toggleFullscreen);
+    window.addEventListener("safari-toggle-devtools", toggleDevtools);
     window.addEventListener("safari-frame-escape", handleFrameEscape);
     window.addEventListener("resize", dismissContextMenu);
     window.addEventListener("blur", dismissContextMenu);
+    castSupported = castingSupport().supported;
+    try {
+      const note = sessionStorage.getItem(IMPORT_NOTE_KEY);
+      if (note) {
+        sessionStorage.removeItem(IMPORT_NOTE_KEY);
+        importNote = note;
+      }
+    } catch {
+      // The toast after an import is optional.
+    }
   });
 
   $effect(() => {
@@ -161,8 +193,17 @@
   });
 
   $effect(() => {
+    if (ready && importNote) {
+      const message = importNote;
+      importNote = "";
+      showToast(message);
+    }
+  });
+
+  $effect(() => {
     if (activeId !== lastActiveId) {
       lastActiveId = activeId;
+      closeCast();
       stopLoading();
       const remembered = tabErrors.get(activeId) ?? null;
       navError = remembered;
@@ -215,6 +256,7 @@
     window.removeEventListener("safari-popup-blocked", handlePopupBlocked);
     window.removeEventListener("safari-context-menu", handleFrameContextMenu);
     window.removeEventListener("safari-toggle-fullscreen", toggleFullscreen);
+    window.removeEventListener("safari-toggle-devtools", toggleDevtools);
     window.removeEventListener("safari-frame-escape", handleFrameEscape);
     window.removeEventListener("resize", dismissContextMenu);
     window.removeEventListener("blur", dismissContextMenu);
@@ -244,9 +286,13 @@
     overviewOpen = false;
     shareOpen = false;
     privacyOpen = false;
+    closeCast();
+    moreOpen = false;
     tabMenu = null;
     contextMenu = null;
     contextReturnFocus = null;
+    extensionsUi?.closeMenu?.();
+    chemical?.extensions?.closeAllPopups?.();
   }
 
   function handleSchemeChange(event) {
@@ -256,17 +302,23 @@
   function closePopovers() {
     shareOpen = false;
     privacyOpen = false;
+    moreOpen = false;
   }
 
   function openSettings(section = "appearance") {
     overviewOpen = false;
     shareOpen = false;
     privacyOpen = false;
+    closeCast();
+    moreOpen = false;
     tabMenu = null;
     contextMenu = null;
     contextReturnFocus = null;
-    settingsSection =
-      section === "newtab" || section === "sidebar" ? section : "appearance";
+    extensionsUi?.closeMenu?.();
+    chemical?.extensions?.closeAllPopups?.();
+    settingsSection = ["newtab", "sidebar", "data", "extensions"].includes(section)
+      ? section
+      : "appearance";
     settingsOpen = true;
   }
 
@@ -358,6 +410,15 @@
     };
   }
 
+  function devtoolsMenuItem() {
+    return {
+      label: devtoolsOpen ? "Hide Developer Tools" : "Show Developer Tools",
+      icon: "devtools",
+      disabled: !activeUrl,
+      action: () => toggleDevtools(),
+    };
+  }
+
   function handleAppContextMenu(event) {
     if (event.defaultPrevented || settingsOpen) return;
     const target = event.target instanceof Element ? event.target : null;
@@ -419,6 +480,7 @@
         });
       }
       items.push({ separator: true });
+      items.push(devtoolsMenuItem());
       items.push(fullscreenMenuItem());
       openContextMenu(x, y, items);
       return;
@@ -429,6 +491,7 @@
       items.push({ label: "Reload Page", icon: "reload", action: () => reloadPage() });
     }
     items.push({ separator: true });
+    items.push(devtoolsMenuItem());
     items.push(fullscreenMenuItem());
     items.push({
       label: "Customize New Tab…",
@@ -518,6 +581,7 @@
       });
     }
     push({ separator: true });
+    push(devtoolsMenuItem());
     push(fullscreenMenuItem());
     while (items.length && items[items.length - 1].separator) items.pop();
     if (!items.length) return;
@@ -766,6 +830,72 @@
     const next = !privacyOpen;
     closeTransient();
     privacyOpen = next;
+  }
+
+  function closeCast() {
+    const panel = castPanel;
+    castPanel = null;
+    castOpen = false;
+    try {
+      panel?.close?.();
+    } catch {
+      // The page went away with the panel.
+    }
+  }
+
+  function toggleCast() {
+    if (!activeUrl) return;
+    const wasOpen = castOpen && Boolean(castPanel?.isConnected?.());
+    closeTransient();
+    if (wasOpen) return;
+    const doc = castRootDocument();
+    if (!doc || !doc.documentElement) return;
+    let panel = null;
+    panel = openCastPanel(doc, {
+      supported: castSupported,
+      onClose: () => {
+        if (castPanel === panel) {
+          castPanel = null;
+          castOpen = false;
+        }
+      },
+    });
+    if (!panel) return;
+    castPanel = panel;
+    castOpen = true;
+  }
+
+  function toggleMore() {
+    const next = !moreOpen;
+    closeTransient();
+    moreOpen = next;
+  }
+
+  function castRootDocument() {
+    const iframe = activeIframe();
+    if (!iframe) return null;
+    try {
+      return iframe.contentDocument;
+    } catch {
+      return null;
+    }
+  }
+
+  function extensionErrorText(error) {
+    const message = String(error?.message || "");
+    if (/no manifest\.json/i.test(message)) return "That file has no manifest.json.";
+    if (/invalid manifest/i.test(message)) return "That extension has an invalid manifest.";
+    if (/zip|crx|central directory|end of data|signature/i.test(message)) {
+      return "That file is not a valid .crx or .zip extension.";
+    }
+    return "The extension action did not finish.";
+  }
+
+  function openExtensionPage(url) {
+    if (!url) return;
+    settingsOpen = false;
+    closeTransient();
+    tabs?.newTab(url);
   }
 
   function selectTab(id) {
@@ -1053,10 +1183,36 @@
   }
 
   function handleFrameEscape() {
+    if (castOpen) closeCast();
     if (fullscreen) fullscreen = false;
   }
 
+  function toggleDevtools() {
+    if (!tabs?.toggleDevtools || !activeId || !activeUrl) return;
+    closePopovers();
+    dismissContextMenu();
+    tabMenu = null;
+    tabs.toggleDevtools(activeId);
+  }
+
   function handleGlobalKeydown(event) {
+    const altDevtoolsShortcut =
+      event.altKey &&
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.code === "KeyD" &&
+      !isEditableTarget(event.target);
+    const devtoolsShortcut =
+      altDevtoolsShortcut ||
+      event.key === "F12" ||
+      ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyI") ||
+      (event.metaKey && event.altKey && event.code === "KeyI");
+    if (devtoolsShortcut && !event.repeat) {
+      event.preventDefault();
+      toggleDevtools();
+      return;
+    }
     if (event.key === "`" || event.code === "Backquote") {
       if (
         event.repeat ||
@@ -1084,7 +1240,7 @@
       settingsOpen = false;
       return;
     }
-    if (shareOpen || privacyOpen || overviewOpen || sidebarOpen || tabMenu) {
+    if (shareOpen || privacyOpen || castOpen || moreOpen || overviewOpen || sidebarOpen || tabMenu) {
       event.preventDefault();
       closeTransient();
       return;
@@ -1104,6 +1260,7 @@
   wisp={wispUrl}
   adblock={makeAdblock}
   plugins={siteCompatPlugins}
+  extensions
 />
 
 <Tabs
@@ -1114,6 +1271,14 @@
   searchEngine={searchEngines.duckduckgo}
   onchange={handleTabChange}
 >
+  <Extensions
+    bind:this={extensionsUi}
+    persist="safari-proxy:extensions"
+    oninstall={() => showToast("Extension installed")}
+    onuninstall={() => showToast("Extension removed")}
+    ontoggle={({ enabled }) => showToast(enabled ? "Extension enabled" : "Extension disabled")}
+    onerror={(error) => showToast(extensionErrorText(error))}
+  >
   <div
     class="safari"
     class:fullscreen={fullscreen}
@@ -1307,6 +1472,164 @@
 
           <button
             type="button"
+            class={["tool-icon", "cast-toggle", castOpen && "active"]}
+            onclick={toggleCast}
+            disabled={!activeUrl}
+            aria-label="Cast"
+            aria-expanded={castOpen}
+            title={activeUrl ? "Cast" : "Cast (open a page first)"}
+          >
+            <Icon name="cast" size={18} />
+          </button>
+
+          <div
+            class="popover-anchor extensions-anchor"
+            bind:this={extensionsAnchor}
+            onpointerdown={closePopovers}
+          >
+            <ExtensionsTrigger
+              class={["tool-icon", "extensions-toggle"]}
+              aria-label="Extensions"
+              title="Extensions"
+            >
+              <Icon name="extensions" size={18} />
+            </ExtensionsTrigger>
+
+            <ExtensionsMenu class="popover extensions-menu" aria-label="Extensions">
+              <div class="ext-menu-head">Extensions</div>
+              <ExtensionList>
+                {#snippet empty()}
+                  <p class="ext-menu-empty">No extensions installed.</p>
+                {/snippet}
+                {#snippet children(extension, actions)}
+                  <div class="ext-menu-row">
+                    <button
+                      type="button"
+                      class="ext-menu-main"
+                      onclick={() => actions.trigger(extensionsAnchor)}
+                      title={extension.title || extension.name}
+                    >
+                      <span class="ext-menu-icon"><ExtensionIcon /></span>
+                      <span class="ext-menu-text">
+                        <ExtensionName />
+                        <span class="ext-menu-sub">
+                          {extension.version ? `Version ${extension.version}` : "Extension"}{extension.enabled
+                            ? ""
+                            : " · Off"}
+                        </span>
+                      </span>
+                      <ExtensionBadge class="ext-menu-badge" />
+                    </button>
+                    <button
+                      type="button"
+                      class="ext-menu-switch"
+                      role="switch"
+                      aria-checked={extension.enabled}
+                      aria-label={extension.enabled
+                        ? `Disable ${extension.name}`
+                        : `Enable ${extension.name}`}
+                      onclick={() => actions.toggleEnabled()}
+                    >
+                      <span class="switch" class:on={extension.enabled} aria-hidden="true">
+                        <span class="switch-knob"></span>
+                      </span>
+                    </button>
+                  </div>
+                {/snippet}
+              </ExtensionList>
+              <div class="popover-sep"></div>
+              <button
+                type="button"
+                class="popover-item"
+                onclick={() => {
+                  extensionsUi?.closeMenu();
+                  extensionsUi?.openFilePicker();
+                }}
+              >
+                <Icon name="upload" size={16} /> Install from File…
+              </button>
+              <button
+                type="button"
+                class="popover-item"
+                onclick={() => {
+                  extensionsUi?.closeMenu();
+                  openSettings("extensions");
+                }}
+              >
+                <Icon name="extensions" size={16} /> Manage Extensions…
+              </button>
+            </ExtensionsMenu>
+          </div>
+
+          <div class="popover-anchor more-anchor">
+            <button
+              type="button"
+              class={["tool-icon", "tool-more", moreOpen && "active"]}
+              onclick={toggleMore}
+              aria-label="More"
+              aria-expanded={moreOpen}
+              title="More"
+            >
+              <Icon name="more" size={18} />
+            </button>
+
+            {#if moreOpen}
+              <div class="popover more-popover" role="menu" aria-label="More options">
+                <button
+                  type="button"
+                  class="popover-item"
+                  role="menuitem"
+                  disabled={!activeUrl}
+                  onclick={() => {
+                    moreOpen = false;
+                    toggleCast();
+                  }}
+                >
+                  <Icon name="cast" size={16} /> Cast…
+                </button>
+                <button
+                  type="button"
+                  class="popover-item"
+                  role="menuitem"
+                  onclick={() => {
+                    moreOpen = false;
+                    openSettings("extensions");
+                  }}
+                >
+                  <Icon name="extensions" size={16} /> Extensions…
+                </button>
+                <button
+                  type="button"
+                  class="popover-item"
+                  role="menuitem"
+                  disabled={!activeUrl}
+                  onclick={() => {
+                    moreOpen = false;
+                    toggleDevtools();
+                  }}
+                >
+                  <Icon name="devtools" size={16} /> {devtoolsOpen
+                    ? "Hide Developer Tools"
+                    : "Show Developer Tools"}
+                </button>
+                <button
+                  type="button"
+                  class="popover-item"
+                  role="menuitem"
+                  onclick={() => {
+                    moreOpen = false;
+                    toggleFullscreen();
+                  }}
+                >
+                  <Icon name={fullscreen ? "fullscreen-exit" : "fullscreen"} size={16} />
+                  {fullscreen ? "Show Top Bar" : "Hide Top Bar"}
+                </button>
+              </div>
+            {/if}
+          </div>
+
+          <button
+            type="button"
             class="tool-icon"
             onclick={openNewTab}
             aria-label="New Tab"
@@ -1335,6 +1658,22 @@
             title={fullscreen ? "Show top bar (`)" : "Hide top bar (`)"}
           >
             <Icon name="fullscreen" size={17} stroke={1.9} />
+          </button>
+
+          <button
+            type="button"
+            class={["tool-icon", "devtools-toggle", devtoolsOpen && "active"]}
+            onclick={toggleDevtools}
+            disabled={!activeUrl}
+            aria-label="Developer Tools"
+            aria-pressed={devtoolsOpen}
+            title={!activeUrl
+              ? "Developer Tools (open a page first)"
+              : devtoolsOpen
+                ? "Hide Developer Tools (Alt+Shift+D)"
+                : "Developer Tools (Alt+Shift+D)"}
+          >
+            <Icon name="devtools" size={18} />
           </button>
 
           <button
@@ -1380,7 +1719,7 @@
       <div class="load-bar" aria-hidden="true"><span></span></div>
     </header>
 
-    {#if shareOpen || privacyOpen}
+    {#if shareOpen || privacyOpen || moreOpen}
       <button
         type="button"
         class="popover-backdrop"
@@ -1606,8 +1945,12 @@
         bind:preferences
         bind:favorites
         defaultFavorites={defaultFavorites}
+        onopenurl={openExtensionPage}
         onclose={() => (settingsOpen = false)}
       />
     {/if}
+
+    <ExtensionPopupHost />
   </div>
+  </Extensions>
 </Tabs>

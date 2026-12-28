@@ -8,36 +8,12 @@ export const MAX_FAVORITES = 24;
 
 export const BACKGROUND_PRESETS = [
   { id: "default", label: "Default", style: "" },
-  {
-    id: "dawn",
-    label: "Dawn",
-    style: "linear-gradient(160deg, #f9d9c8 0%, #eeb7c9 38%, #b3b9e8 72%, #8ea5d8 100%)",
-  },
-  {
-    id: "ocean",
-    label: "Ocean",
-    style: "linear-gradient(160deg, #a7e3f4 0%, #65abd9 42%, #2d5a8c 100%)",
-  },
-  {
-    id: "forest",
-    label: "Forest",
-    style: "linear-gradient(160deg, #d6eccb 0%, #8bc29a 45%, #2f5f53 100%)",
-  },
-  {
-    id: "sunset",
-    label: "Sunset",
-    style: "linear-gradient(160deg, #ffd9a0 0%, #f39a7f 42%, #7a4a8c 100%)",
-  },
-  {
-    id: "blossom",
-    label: "Blossom",
-    style: "linear-gradient(160deg, #fde2ef 0%, #e8b7e0 45%, #a58ad8 100%)",
-  },
-  {
-    id: "graphite",
-    label: "Graphite",
-    style: "linear-gradient(160deg, #e3e5e9 0%, #b1b6c0 48%, #6c7280 100%)",
-  },
+  { id: "dawn", label: "Dawn", style: "var(--bg-dawn)" },
+  { id: "ocean", label: "Ocean", style: "var(--bg-ocean)" },
+  { id: "forest", label: "Forest", style: "var(--bg-forest)" },
+  { id: "sunset", label: "Sunset", style: "var(--bg-sunset)" },
+  { id: "blossom", label: "Blossom", style: "var(--bg-blossom)" },
+  { id: "graphite", label: "Graphite", style: "var(--bg-graphite)" },
 ];
 
 function validHostname(hostname) {
@@ -102,7 +78,7 @@ export function backgroundSwatch(value) {
     return `url("${value}") center / cover no-repeat`;
   }
   if (!value || value === "default") {
-    return `url("/assets/start-wallpaper.png") center / cover no-repeat`;
+    return "var(--bg-default)";
   }
   return backgroundCss(value);
 }

@@ -2,6 +2,8 @@
   import { onDestroy, onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import FavoritesEditor from "./FavoritesEditor.svelte";
+  import DataSettings from "./DataSettings.svelte";
+  import ExtensionSettings from "./ExtensionSettings.svelte";
   import {
     BACKGROUND_PRESETS,
     backgroundSwatch,
@@ -14,23 +16,26 @@
     preferences = $bindable(),
     favorites = $bindable(),
     defaultFavorites = [],
+    onopenurl = () => {},
     onclose = () => {},
   } = $props();
 
-  let active = $state(
-    section === "newtab" || section === "sidebar" ? section : "appearance",
-  );
+  const sectionIds = ["appearance", "newtab", "sidebar", "data", "extensions"];
+  let active = $state(sectionIds.includes(section) ? section : "appearance");
   let fileInput;
   let panel;
   let previousFocus = null;
   let uploading = $state(false);
   let note = $state("");
+  let noteTone = $state("info");
   let noteTimer;
 
   const tabs = [
     { id: "appearance", label: "Appearance", icon: "sun" },
     { id: "newtab", label: "New Tab", icon: "image" },
     { id: "sidebar", label: "Sidebar", icon: "sidebar" },
+    { id: "data", label: "Data", icon: "data" },
+    { id: "extensions", label: "Extensions", icon: "extensions" },
   ];
 
   const themes = [
@@ -44,12 +49,13 @@
       preferences.newTab.background.startsWith("data:image/"),
   );
 
-  function notify(text) {
+  function notify(text, tone = "info") {
     note = text;
+    noteTone = tone;
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => {
       note = "";
-    }, 3000);
+    }, 3500);
   }
 
   function setTheme(theme) {
@@ -217,7 +223,7 @@
 
     <div class="settings-body">
       {#if note}
-        <div class="settings-note" role="status">{note}</div>
+        <div class={["settings-note", noteTone === "error" && "error"]} role="status">{note}</div>
       {/if}
 
       {#if active === "appearance"}
@@ -389,7 +395,7 @@
           </div>
           <FavoritesEditor bind:favorites {defaultFavorites} onnotify={notify} />
         </section>
-      {:else}
+      {:else if active === "sidebar"}
         <section class="settings-section">
           <div class="setting-copy">
             <h3>Sidebar sections</h3>
@@ -418,6 +424,13 @@
           </div>
           <FavoritesEditor bind:favorites {defaultFavorites} onnotify={notify} />
         </section>
+      {:else if active === "data"}
+        <DataSettings
+          onnotify={(text) => notify(text)}
+          onerror={(text) => notify(text, "error")}
+        />
+      {:else}
+        <ExtensionSettings {onopenurl} />
       {/if}
     </div>
   </section>
