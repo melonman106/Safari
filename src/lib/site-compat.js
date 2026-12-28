@@ -11,6 +11,11 @@
 //    so they stay real popups (proxied by Scramjet) instead.
 // 3. Keys inside proxied pages go to the Safari shell: the backtick key
 //    hides or shows the toolbar, and Escape shows it when hidden.
+// 4. Media elements played without staying in the DOM (new Audio().play(),
+//    shadow-root players) are recorded for extension tab capture and the
+//    tab's audible flag.
+
+import { trackPageMedia } from "./page-media.js";
 
 const FEDCM_FALLBACK = `(function () {
   try {
@@ -470,6 +475,7 @@ export const siteCompatPlugin = {
     });
     plugin.tap(frame.hooks.init.post, installContextMenu);
     plugin.tap(frame.hooks.init.post, installFullscreenShortcut);
+    plugin.tap(frame.hooks.init.post, (context) => trackPageMedia(context?.window));
   },
 };
 
