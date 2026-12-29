@@ -77,19 +77,23 @@ function reportBlockedSite(target, cause) {
 
 // Discord rate-limits sign-in requests from Cloudflare Workers' shared
 // address (HTTP 429, sometimes with Cloudflare error 1015). The login page
-// ignores that reply, so tell the browser UI to show a message instead.
-// Returns the host when `status` and `headers` look like that block.
-function discordSignInBlockedHost(target, status, headers) {
-  if (status !== 429) return "";
+// ignores that reply for password sign-in, and the QR code login silently
+// starts a new QR session, so tell the browser UI to show a message instead.
+// Returns { host, flow } when `status` and `headers` look like that block.
+function discordSignInBlock(target, status, headers) {
+  if (status !== 429) return null;
   const parsed = parseUrl(target);
-  if (!parsed) return "";
-  if (parsed.host !== "discord.com" && !parsed.host.endsWith(".discord.com")) return "";
-  if (!/(^|\/)auth\/(login|register)(\/|$)/.test(parsed.pathname)) return "";
+  if (!parsed) return null;
+  if (parsed.host !== "discord.com" && !parsed.host.endsWith(".discord.com")) return null;
+  let flow = "";
+  if (/(^|\/)auth\/(login|register)(\/|$)/.test(parsed.pathname)) flow = "password";
+  else if (/(^|\/)users\/@me\/remote-auth\/login(\/|$)/.test(parsed.pathname)) flow = "qr";
+  if (!flow) return null;
   // Cloudflare answers with either a global JSON rate limit or an HTML 1015
   // block page; a normal per-route Discord rate limit has neither.
   const globalLimit = headerValue(headers, "x-ratelimit-global") === "true";
   const blockPage = headerValue(headers, "content-type").startsWith("text/html");
-  return globalLimit || blockPage ? parsed.host : "";
+  return globalLimit || blockPage ? { host: parsed.host, flow } : null;
 }
 
 async function hasRelay() {
@@ -251,8 +255,8 @@ export default class SafariProxyTransport {
 
     const status = Number(meta.status) || 200;
     const responseHeaders = Array.isArray(meta.headers) ? meta.headers : [];
-    const blockedHost = discordSignInBlockedHost(target, status, responseHeaders);
-    if (blockedHost) dispatchToShell(SIGN_IN_BLOCKED_EVENT, { url: String(target), host: blockedHost });
+    const blockedSignIn = discordSignInBlock(target, status, responseHeaders);
+    if (blockedSignIn) dispatchToShell(SIGN_IN_BLOCKED_EVENT, { url: String(target), ...blockedSignIn });
     if (meta.blocked === "worker" && isPageNavigation(relayedHeaders)) {
       reportBlockedSite(target, meta.blocked);
     }

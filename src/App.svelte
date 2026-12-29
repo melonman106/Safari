@@ -294,14 +294,19 @@
     showToast("Allow popups to sign in with Google");
   }
 
-  function handleSignInBlocked() {
+  function handleSignInBlocked(event) {
     const now = performance.now();
     if (now - signInToastAt < 3000) return;
     signInToastAt = now;
-    showToast("Discord is blocking email and password sign-in from Cloudflare.", 8000, {
-      action: { label: "Open Directly", run: openDirect },
-      long: true,
-    });
+    // "qr" is the flow value from discordSignInBlock() in lib/proxy-transport.js.
+    const qr = event?.detail?.flow === "qr";
+    showToast(
+      qr
+        ? "Discord is blocking QR sign-in from Cloudflare. Scan the new code, or turn on Workers VPC for Discord."
+        : "Discord is blocking email and password sign-in from Cloudflare.",
+      8000,
+      { action: { label: "Open Directly", run: openDirect }, long: true },
+    );
   }
 
   function runToastAction() {
