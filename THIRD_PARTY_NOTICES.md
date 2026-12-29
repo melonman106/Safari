@@ -119,6 +119,19 @@ SOFTWARE.
   terms. Check Apple's license before you deploy or redistribute this project
   on other platforms. This project is not endorsed by or affiliated with Apple.
 
+## Safari Golden Gate Preview app icon
+
+- Source: Safari Technology Preview 27.0 for macOS 27 Golden Gate
+  (`AppIcon-SafariTechnologyPreviewUpdated.icns`) from Apple's Safari Technology
+  Preview disk image (TechSpot mirror `SafariGoldenGatePreview.dmg`; Apple URL
+  https://secure-appldnld.apple.com/STP/142-81601-20261217-d1190578-17d1-4bc5-b64b-8205bfecaf11/SafariTechnologyPreview.dmg).
+- Use: `public/safari-golden-gate.png` is the 256 px app icon extracted from
+  that disk image and used as the browser favicon and touch icon.
+- Note: Safari and the Safari compass icon are Apple trademarks and artwork.
+  They are licensed by Apple for use on Apple-branded systems. Check Apple's
+  terms before you deploy or redistribute this project on other platforms.
+  This project is not endorsed by or affiliated with Apple.
+
 ## Liquid Glass search bar reference
 
 - The glass search bar styling in `src/theme.css` is an original implementation

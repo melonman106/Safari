@@ -17,6 +17,8 @@
     favorites = $bindable(),
     defaultFavorites = [],
     onopenurl = () => {},
+    getcontroller = () => null,
+    oncleared = async () => {},
     onclose = () => {},
   } = $props();
 
@@ -428,6 +430,8 @@
         <DataSettings
           onnotify={(text) => notify(text)}
           onerror={(text) => notify(text, "error")}
+          {getcontroller}
+          {oncleared}
         />
       {:else}
         <ExtensionSettings {onopenurl} />
