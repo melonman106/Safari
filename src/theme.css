@@ -1008,6 +1008,39 @@ body {
   color: #fff;
 }
 
+.toast.toast-long {
+  width: max-content;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 10px 16px 10px 12px;
+  border-radius: 18px;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+}
+
+.toast-action {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 5px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.toast-action:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
 .nav-error {
   background: var(--surface-page);
   color: var(--text);

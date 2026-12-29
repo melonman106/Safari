@@ -110,9 +110,12 @@
 
   let toastMessage = $state("");
   let toastCounter = $state(0);
+  let toastAction = $state(null);
+  let toastLong = $state(false);
   let tabMenu = $state(null);
   let bootFailed = $state(false);
   let toastTimer;
+  let signInToastAt = 0;
   let loadTimer;
   let bootTimer;
   let darkQuery;
@@ -168,6 +171,7 @@
       if (!ready) bootFailed = true;
     }, 15000);
     window.addEventListener("safari-proxy-blocked", handleProxyBlocked);
+    window.addEventListener("safari-signin-blocked", handleSignInBlocked);
     window.addEventListener("safari-popup-blocked", handlePopupBlocked);
     window.__safariShell = true;
     darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -270,6 +274,7 @@
     clearTimeout(loadTimer);
     clearTimeout(bootTimer);
     window.removeEventListener("safari-proxy-blocked", handleProxyBlocked);
+    window.removeEventListener("safari-signin-blocked", handleSignInBlocked);
     window.removeEventListener("safari-popup-blocked", handlePopupBlocked);
     window.removeEventListener("safari-context-menu", handleFrameContextMenu);
     window.removeEventListener("safari-toggle-fullscreen", toggleFullscreen);
@@ -289,13 +294,34 @@
     showToast("Allow popups to sign in with Google");
   }
 
-  function showToast(message) {
+  function handleSignInBlocked() {
+    const now = performance.now();
+    if (now - signInToastAt < 3000) return;
+    signInToastAt = now;
+    showToast("Discord is blocking email and password sign-in from Cloudflare.", 8000, {
+      action: { label: "Open Directly", run: openDirect },
+      long: true,
+    });
+  }
+
+  function runToastAction() {
+    const action = toastAction;
+    clearTimeout(toastTimer);
+    toastMessage = "";
+    toastAction = null;
+    action?.run?.();
+  }
+
+  function showToast(message, duration = 2600, options = {}) {
     toastMessage = message;
+    toastAction = options.action || null;
+    toastLong = Boolean(options.long);
     toastCounter += 1;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toastMessage = "";
-    }, 2600);
+      toastAction = null;
+    }, duration);
   }
 
   function closeTransient() {
@@ -2031,9 +2057,14 @@
 
       {#if toastMessage}
         {#key toastCounter}
-          <div class="toast" role="status">
+          <div class="toast" class:toast-long={toastLong} role="status">
             <span class="toast-icon"><Icon name="check" size={11} stroke={2.6} /></span>
             <span>{toastMessage}</span>
+            {#if toastAction}
+              <button type="button" class="toast-action" onclick={runToastAction}>
+                {toastAction.label}
+              </button>
+            {/if}
           </div>
         {/key}
       {/if}

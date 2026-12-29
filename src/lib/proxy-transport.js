@@ -2,6 +2,7 @@ const FETCH_RELAY = "/__safari/fetch";
 const WS_RELAY = "/__safari/ws";
 const RELAY_VERSION = "fetch-v1";
 const BLOCKED_EVENT = "safari-proxy-blocked";
+const SIGN_IN_BLOCKED_EVENT = "safari-signin-blocked";
 const HOP_BY_HOP = new Set([
   "connection",
   "keep-alive",
@@ -44,16 +45,10 @@ async function bodyToArrayBuffer(body) {
   return await new Response(body).arrayBuffer();
 }
 
-function reportBlockedSite(target, cause) {
-  let host = "";
-  try {
-    host = new URL(target).hostname.toLowerCase();
-  } catch {
-    return;
-  }
-  if (!host || typeof window === "undefined") return;
+function dispatchToShell(type, detail) {
+  if (typeof window === "undefined") return;
   // Proxied pages run in frames, so tell the top window (the Safari shell)
-  // about the block instead of only the frame that saw it.
+  // instead of only the frame that saw the event.
   let view = window;
   try {
     if (window.top && window.top !== window && window.top.document) view = window.top;
@@ -62,7 +57,39 @@ function reportBlockedSite(target, cause) {
   }
   const EventType = view.CustomEvent || globalThis.CustomEvent;
   if (typeof EventType !== "function") return;
-  view.dispatchEvent(new EventType(BLOCKED_EVENT, { detail: { url: target, host, cause } }));
+  view.dispatchEvent(new EventType(type, { detail }));
+}
+
+function parseUrl(target) {
+  try {
+    const url = new URL(target);
+    return { host: url.hostname.toLowerCase(), pathname: url.pathname };
+  } catch {
+    return null;
+  }
+}
+
+function reportBlockedSite(target, cause) {
+  const parsed = parseUrl(target);
+  if (!parsed?.host) return;
+  dispatchToShell(BLOCKED_EVENT, { url: target, host: parsed.host, cause });
+}
+
+// Discord rate-limits sign-in requests from Cloudflare Workers' shared
+// address (HTTP 429, sometimes with Cloudflare error 1015). The login page
+// ignores that reply, so tell the browser UI to show a message instead.
+// Returns the host when `status` and `headers` look like that block.
+function discordSignInBlockedHost(target, status, headers) {
+  if (status !== 429) return "";
+  const parsed = parseUrl(target);
+  if (!parsed) return "";
+  if (parsed.host !== "discord.com" && !parsed.host.endsWith(".discord.com")) return "";
+  if (!/(^|\/)auth\/(login|register)(\/|$)/.test(parsed.pathname)) return "";
+  // Cloudflare answers with either a global JSON rate limit or an HTML 1015
+  // block page; a normal per-route Discord rate limit has neither.
+  const globalLimit = headerValue(headers, "x-ratelimit-global") === "true";
+  const blockPage = headerValue(headers, "content-type").startsWith("text/html");
+  return globalLimit || blockPage ? parsed.host : "";
 }
 
 async function hasRelay() {
@@ -222,14 +249,18 @@ export default class SafariProxyTransport {
       throw new Error("The proxy relay sent an invalid response.");
     }
 
+    const status = Number(meta.status) || 200;
+    const responseHeaders = Array.isArray(meta.headers) ? meta.headers : [];
+    const blockedHost = discordSignInBlockedHost(target, status, responseHeaders);
+    if (blockedHost) dispatchToShell(SIGN_IN_BLOCKED_EVENT, { url: String(target), host: blockedHost });
     if (meta.blocked === "worker" && isPageNavigation(relayedHeaders)) {
       reportBlockedSite(target, meta.blocked);
     }
 
     return {
       body: res.body,
-      headers: Array.isArray(meta.headers) ? meta.headers : [],
-      status: Number(meta.status) || 200,
+      headers: responseHeaders,
+      status,
       statusText: typeof meta.statusText === "string" ? meta.statusText : "",
     };
   }

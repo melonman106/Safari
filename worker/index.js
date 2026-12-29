@@ -81,7 +81,11 @@ function vpcBinding(env) {
 function relayFetch(env, target, init) {
   const vpc = vpcBinding(env);
   if (vpc && isDiscordHost(target.hostname)) {
-    return vpc.fetch(target.href, init);
+    return vpc.fetch(target.href, init).catch(() => {
+      // If the tunnel is down, use the normal Worker fetch so Discord pages
+      // still load. Sign-in is rate-limited again on that path.
+      return fetch(target.href, init);
+    });
   }
   return fetch(target.href, init);
 }
