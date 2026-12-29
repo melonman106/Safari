@@ -189,24 +189,27 @@ Cloudflare fetch. If the VPC binding is set but the tunnel is not connected,
 Discord requests fall back to the normal Cloudflare fetch.
 
 1. In the [Workers VPC dashboard](https://dash.cloudflare.com/?to=/:account/workers/vpc/tunnels),
-   open **Tunnels** and select **Create**. Follow the commands on the page to
-   install and start `cloudflared` on a device that stays on and can use
-   outbound UDP port 7844. Use `cloudflared` 2025.7.0 or newer. Open the new
-   tunnel and copy its tunnel ID (a UUID).
+   open **Tunnels**. Open your existing tunnel, or select **Create** to make a
+   new one. Follow the commands on the page to install and start `cloudflared`
+   on a device that stays on and can use outbound UDP port 7844. Use
+   `cloudflared` 2025.7.0 or newer. Open the tunnel and copy its tunnel ID
+   (a UUID).
 2. Turn on the **VPC Network** binding named `VPC_EGRESS` that points to the
-   tunnel. `wrangler.jsonc` has a commented `vpc_networks` block for this
-   binding. Open `wrangler.jsonc` in your GitHub repo (or local editor),
-   remove the `//` marks from the block, set `tunnel_id` to your tunnel ID,
-   and commit the change. Use the supported `vpc_networks` block; `unsafe`
-   bindings are experimental and can change.
+   tunnel. `wrangler.jsonc` has a `vpc_networks` block for this binding with
+   tunnel ID `7635f6f9-348b-4b89-88f5-075ae998fe92`. If you create a new
+   tunnel, open `wrangler.jsonc` in your GitHub repo (or local editor), set
+   `tunnel_id` to your tunnel ID, and commit the change. Use the supported
+   `vpc_networks` block; `unsafe` bindings are experimental and can change.
    - If GitHub Workers Builds deploys the repo, its build token needs an extra
      permission, or the deploy fails with error 10196. See the notes below.
    - Do not add the binding only in the Cloudflare dashboard: the next
      Wrangler or GitHub deploy can remove it. Keep the block in
      `wrangler.jsonc` to keep the binding.
-3. Open your Safari site and load `https://discord.com/`. To check that the
-   binding is active, open `https://<your-worker>/__safari/fetch` in a browser.
-   The page shows `VPC binding for Discord hosts` when the binding is set.
+3. Open your Safari site and load `https://discord.com/`. To check the binding
+   and the tunnel, open `https://<your-worker>/__safari/fetch?vpc=1` in a
+   browser. The page shows `VPC binding for Discord hosts` when the binding is
+   set, and `VPC tunnel: connected` when Discord answers through the tunnel.
+   Without `?vpc=1`, the page only shows the binding state.
 
 Notes:
 
@@ -243,16 +246,16 @@ Notes:
   `npx wrangler login` and `npm run deploy`. Your Cloudflare user needs
   Connectivity Directory Admin. GitHub pushes need the build token permission
   above only while the binding is on.
-- Without the VPC binding (the default), `discord.com` and
-  `discord.com/login` load through the `/assets/` fallback, but Discord
-  rate-limits sign-in, including the QR code ticket exchange. Other Discord
-  requests, such as account registration and attachment downloads, can also
-  fail. When a page request itself gets `Bad Worker Origin`, the page shows
-  the blocked-page message with **Open Directly**. All other sites and GitHub
-  deploys work without the extra permission. If a deploy still fails with
-  error 10196 after you turn the binding off, delete the `VPC_EGRESS` binding
-  in the Worker's **Settings** > **Bindings** in the Cloudflare dashboard, then
-  retry the build.
+- Without a VPC binding, `discord.com` and `discord.com/login` load through
+  the `/assets/` fallback, but Discord rate-limits sign-in, including the QR
+  code ticket exchange. Other Discord requests, such as account registration
+  and attachment downloads, can also fail. When a page request itself gets
+  `Bad Worker Origin`, the page shows the blocked-page message with
+  **Open Directly**. All other sites and GitHub deploys work without the
+  extra permission. If a deploy still fails with error 10196 after you turn
+  the binding off, delete the `VPC_EGRESS` binding in the Worker's
+  **Settings** > **Bindings** in the Cloudflare dashboard, then retry the
+  build.
 - The proxy relays HTTP and WebSocket requests. Discord voice chat uses UDP,
   so voice chat does not work through the proxy.
 - ChromeOS cannot run `cloudflared` in the browser. Use another device in your

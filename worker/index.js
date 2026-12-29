@@ -48,6 +48,9 @@ const VPC_HOSTS = [
   "discordpartygames.com",
   "discord-activities.com",
 ];
+// Used by the /__safari/fetch?vpc=1 check to see if the tunnel answers.
+const VPC_CHECK_URL = "https://discord.com/api/v9/gateway";
+const VPC_CHECK_TIMEOUT_MS = 5000;
 
 function isWispPath(pathname) {
   return pathname === "/wisp" || pathname.startsWith("/wisp/");
@@ -76,6 +79,22 @@ function isDiscordHost(host) {
 function vpcBinding(env) {
   const binding = env?.[VPC_BINDING];
   return binding && typeof binding.fetch === "function" ? binding : null;
+}
+
+async function vpcTunnelStatus(vpc) {
+  if (!vpc) return "no VPC binding";
+  try {
+    const res = await vpc.fetch(VPC_CHECK_URL, {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(VPC_CHECK_TIMEOUT_MS),
+    });
+    if (res.body) res.body.cancel().catch(() => {});
+    return res.ok ? "connected" : `unexpected HTTP ${res.status}`;
+  } catch {
+    // The tunnel may be offline. Discord requests use the normal fetch then.
+    return "not reachable; Discord uses Cloudflare fetch";
+  }
 }
 
 function relayFetch(env, target, init) {
@@ -183,8 +202,15 @@ function relayError(message, status = 502) {
 
 async function handleFetchRelay(request, url, env) {
   if (request.method === "GET") {
-    const mode = vpcBinding(env) ? "VPC binding for Discord hosts" : "Cloudflare fetch";
-    return new Response(`Safari fetch relay (${mode})\n`, {
+    const vpc = vpcBinding(env);
+    const lines = [`Safari fetch relay (${vpc ? "VPC binding for Discord hosts" : "Cloudflare fetch"})`];
+    // The app polls the plain endpoint at boot (with ?probe=1), so only test
+    // the tunnel when the page asks for it with ?vpc=1.
+    const vpcParam = url.searchParams.get("vpc");
+    if (vpcParam !== null && vpcParam !== "0" && vpcParam !== "false") {
+      lines.push(`VPC tunnel: ${await vpcTunnelStatus(vpc)}`);
+    }
+    return new Response(`${lines.join("\n")}\n`, {
       headers: { ...relayHeaders(), "content-type": "text/plain; charset=utf-8" },
     });
   }
