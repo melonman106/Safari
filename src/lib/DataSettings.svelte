@@ -1,4 +1,5 @@
 <script>
+  import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import {
     IMPORT_NOTE_KEY,
@@ -7,13 +8,80 @@
     parseSiteData,
     siteDataSummary,
   } from "./site-data.js";
+  import { clearSiteData, describeSiteData, listSiteData, siteFromInput } from "./site-clear.js";
 
-  let { onnotify = () => {}, onerror = () => {} } = $props();
+  let {
+    onnotify = () => {},
+    onerror = () => {},
+    getcontroller = () => null,
+    oncleared = async () => {},
+  } = $props();
 
   let summary = $state(siteDataSummary());
   let importInput;
   let pending = $state(null);
   let importing = $state(false);
+  let sites = $state([]);
+  let sitesLoading = $state(true);
+  let siteInput = $state("");
+  let pendingSite = $state("");
+  let clearingSite = $state(false);
+
+  async function refreshSites() {
+    try {
+      sites = await listSiteData({ controller: getcontroller() });
+    } catch {
+      sites = [];
+    } finally {
+      sitesLoading = false;
+    }
+  }
+
+  function requestClear(raw) {
+    const site = siteFromInput(raw);
+    if (!site) {
+      onerror("Enter a website name like example.com.");
+      return;
+    }
+    pendingSite = site;
+  }
+
+  function cancelClear() {
+    if (!clearingSite) pendingSite = "";
+  }
+
+  async function confirmClear() {
+    if (!pendingSite || clearingSite) return;
+    const site = pendingSite;
+    clearingSite = true;
+    try {
+      const result = await clearSiteData(site, { controller: getcontroller() });
+      pendingSite = "";
+      siteInput = "";
+      onnotify(result.total ? `Cleared site data for ${site}` : `No site data found for ${site}`);
+      if (result.total) {
+        try {
+          await oncleared(site);
+        } catch {
+          // Reloading open tabs is optional.
+        }
+      }
+    } catch (error) {
+      pendingSite = "";
+      onerror(
+        error?.message === "not-ready"
+          ? "Safari is still starting. Try again in a moment."
+          : "Could not clear site data.",
+      );
+    } finally {
+      clearingSite = false;
+      await refreshSites();
+    }
+  }
+
+  onMount(() => {
+    void refreshSites();
+  });
 
   function describe(counts) {
     const favorites = `${counts.favorites} ${counts.favorites === 1 ? "favorite" : "favorites"}`;
@@ -164,4 +232,108 @@
     Export saves a JSON file on this device. Installed extensions and the proxy cache are not
     included.
   </p>
+</section>
+
+<section class="settings-section">
+  <div class="setting-copy">
+    <h3>Clear Website Data</h3>
+    <p>
+      Remove cookies, storage, databases, and cache for one website. A base address like
+      example.com also covers its subdomains. Other websites keep their data.
+    </p>
+  </div>
+
+  <form
+    class="site-clear-form"
+    onsubmit={(event) => {
+      event.preventDefault();
+      requestClear(siteInput);
+    }}
+  >
+    <input
+      class="text-field site-clear-input"
+      type="text"
+      placeholder="example.com"
+      aria-label="Website to clear"
+      autocapitalize="off"
+      autocorrect="off"
+      spellcheck="false"
+      bind:value={siteInput}
+    />
+    <button
+      type="submit"
+      class="soft-button data-button"
+      disabled={clearingSite || !siteInput.trim()}
+    >
+      <Icon name="trash" size={14} /> Clear…
+    </button>
+  </form>
+
+  {#if pendingSite}
+    <div class="data-confirm" role="group" aria-label="Confirm clear site data">
+      <p class="data-confirm-title">Clear data for “{pendingSite}”?</p>
+      <p class="data-confirm-text">
+        This removes cookies, storage, databases, and cache for this website only. Cookies shared
+        with a parent domain are removed too. Open tabs for this site reload. Other websites are
+        not affected.
+      </p>
+      <div class="data-actions">
+        <button
+          type="button"
+          class="soft-button data-button danger"
+          onclick={confirmClear}
+          disabled={clearingSite}
+        >
+          {clearingSite ? "Clearing…" : "Clear Site Data"}
+        </button>
+        <button
+          type="button"
+          class="soft-button data-button"
+          onclick={cancelClear}
+          disabled={clearingSite}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  <div class="site-data-head">
+    <span>Websites with data</span>
+    <button
+      type="button"
+      class="site-data-refresh"
+      onclick={refreshSites}
+      aria-label="Refresh website list"
+      title="Refresh"
+    >
+      <Icon name="reload" size={13} stroke={2} />
+    </button>
+  </div>
+
+  {#if sitesLoading}
+    <p class="setting-hint">Checking saved website data…</p>
+  {:else if !sites.length}
+    <p class="setting-hint">No website data is stored.</p>
+  {:else}
+    <ul class="site-data-list" aria-label="Websites with stored data">
+      {#each sites as entry (entry.site)}
+        <li class="site-data-row">
+          <span class="site-data-text">
+            <span class="site-data-name">{entry.site}</span>
+            <span class="site-data-meta">{describeSiteData(entry)}</span>
+          </span>
+          <button
+            type="button"
+            class="soft-button site-data-clear"
+            onclick={() => requestClear(entry.site)}
+            disabled={clearingSite}
+            aria-label={`Clear data for ${entry.site}`}
+          >
+            Clear
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </section>

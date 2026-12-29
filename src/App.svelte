@@ -39,6 +39,7 @@
   import { isEditableTarget, siteCompatPlugins } from "./lib/site-compat.js";
   import { installExtensionPowers } from "./lib/extension-powers.js";
   import { IMPORT_NOTE_KEY } from "./lib/site-data.js";
+  import { clearSiteData, siteFromInput, urlMatchesSite } from "./lib/site-clear.js";
   import { castingSupport } from "./lib/casting.js";
   import { openCastPanel } from "./lib/cast-panel.js";
 
@@ -94,6 +95,8 @@
   let overviewOpen = $state(false);
   let shareOpen = $state(false);
   let privacyOpen = $state(false);
+  let privacyClear = $state("");
+  let privacyClearing = $state(false);
   let castOpen = $state(false);
   let moreOpen = $state(false);
   let castSupported = $state(false);
@@ -133,6 +136,7 @@
   let activeTab = $derived(tabs?.getActiveTab() ?? null);
   let activeId = $derived(activeTab?.id ?? "");
   let activeUrl = $derived(activeTab?.url ?? "");
+  let activeSite = $derived(activeUrl ? siteFromInput(activeUrl) : "");
   let showStart = $derived(!activeUrl);
   let devtoolsOpen = $derived(Boolean(tabs?.isDevtoolsOpen?.(activeId)));
   let tabList = $derived(tabs?.getTabs() ?? []);
@@ -299,6 +303,7 @@
     overviewOpen = false;
     shareOpen = false;
     privacyOpen = false;
+    privacyClear = "";
     closeCast();
     moreOpen = false;
     tabMenu = null;
@@ -315,6 +320,7 @@
   function closePopovers() {
     shareOpen = false;
     privacyOpen = false;
+    privacyClear = "";
     moreOpen = false;
   }
 
@@ -322,6 +328,7 @@
     overviewOpen = false;
     shareOpen = false;
     privacyOpen = false;
+    privacyClear = "";
     closeCast();
     moreOpen = false;
     tabMenu = null;
@@ -842,7 +849,47 @@
   function togglePrivacy() {
     const next = !privacyOpen;
     closeTransient();
+    privacyClear = "";
     privacyOpen = next;
+  }
+
+  function getSiteController() {
+    return chemical?.extensions?.controller ?? null;
+  }
+
+  function reloadTabsForSite(site) {
+    if (!site || !tabs) return;
+    for (const tab of tabs.getTabs()) {
+      if (urlMatchesSite(tab.url, site)) tabs.reload(tab.id);
+    }
+  }
+
+  async function clearDataForSite(site) {
+    const result = await clearSiteData(site, { controller: getSiteController() });
+    if (result.total) reloadTabsForSite(result.site);
+    return result;
+  }
+
+  async function confirmClearCurrentSite() {
+    if (!activeSite || privacyClearing) return;
+    const site = activeSite;
+    privacyClearing = true;
+    try {
+      const result = await clearDataForSite(site);
+      privacyOpen = false;
+      privacyClear = "";
+      showToast(
+        result.total ? `Cleared site data for ${site}` : `No site data found for ${site}`,
+      );
+    } catch (error) {
+      showToast(
+        error?.message === "not-ready"
+          ? "Safari is still starting. Try again."
+          : "Could not clear site data.",
+      );
+    } finally {
+      privacyClearing = false;
+    }
   }
 
   function closeCast() {
@@ -1064,14 +1111,14 @@
         url: raw,
         title: `Go to ${host}`,
         description: "Open website",
-        image: "/favicon.svg",
+        image: "/safari-golden-gate.png",
       });
     } else {
       add({
         url: raw,
         title: raw,
         description: "Search with DuckDuckGo",
-        image: "/favicon.svg",
+        image: "/safari-golden-gate.png",
       });
     }
 
@@ -1096,7 +1143,7 @@
           url: entry.url,
           title,
           description: `Reading List · ${hostOf(entry.url)}`,
-          image: entry.favicon || "/favicon.svg",
+          image: entry.favicon || "/safari-golden-gate.png",
         });
       }
     }
@@ -1109,7 +1156,7 @@
           url: tab.url,
           title,
           description: `Open tab · ${hostOf(tab.url)}`,
-          image: tab.favicon || "/favicon.svg",
+          image: tab.favicon || "/safari-golden-gate.png",
         });
       }
     }
@@ -1126,7 +1173,7 @@
           url: entry.url,
           title,
           description: host,
-          image: entry.favicon || "/favicon.svg",
+          image: entry.favicon || "/safari-golden-gate.png",
         });
       }
     }
@@ -1434,6 +1481,46 @@
                   {ready ? "On" : bootFailed ? "Off" : "Starting"}
                 </b>
               </div>
+
+              {#if activeSite}
+                <div class="popover-sep"></div>
+                {#if privacyClear}
+                  <div class="privacy-clear" role="group" aria-label="Confirm clear site data">
+                    <p class="privacy-clear-title">Clear data for “{privacyClear}”?</p>
+                    <p class="privacy-clear-text">
+                      Cookies, storage, databases, and cache for this site will be removed.
+                      Cookies shared with a parent domain are removed too. Other sites keep their
+                      data. Tabs for this site reload.
+                    </p>
+                    <div class="privacy-clear-actions">
+                      <button
+                        type="button"
+                        class="privacy-clear-button danger"
+                        onclick={confirmClearCurrentSite}
+                        disabled={privacyClearing}
+                      >
+                        {privacyClearing ? "Clearing…" : "Clear Site Data"}
+                      </button>
+                      <button
+                        type="button"
+                        class="privacy-clear-button"
+                        onclick={() => (privacyClear = "")}
+                        disabled={privacyClearing}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                {:else}
+                  <button
+                    type="button"
+                    class="privacy-clear-link"
+                    onclick={() => (privacyClear = activeSite)}
+                  >
+                    <Icon name="trash" size={14} /> Clear Site Data for This Site…
+                  </button>
+                {/if}
+              {/if}
 
               <div class="privacy-foot">
                 <span>Chemical Proxy</span>
@@ -1959,6 +2046,8 @@
         bind:favorites
         defaultFavorites={defaultFavorites}
         onopenurl={openExtensionPage}
+        getcontroller={getSiteController}
+        oncleared={reloadTabsForSite}
         onclose={() => (settingsOpen = false)}
       />
     {/if}
