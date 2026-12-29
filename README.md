@@ -151,6 +151,11 @@ variable on that Worker to the Pages origin, for example
   local host names.
 - The HTTP relay uses Worker `fetch()`, so ordinary pages, cookies, redirects,
   forms, and uploads work. A Worker cannot open UDP connections.
+- Discord rejects requests for `/assets/` files that come from a Worker. When a
+  `GET` request to a Discord `/assets/` file gets `400 Bad Worker Origin`, the
+  Worker loads the same file from `static.discord.com`, then
+  `static-edge.discord.com`. This lets `discord.com` and `discord.com/login`
+  load without Workers VPC.
 - The Wisp tunnel uses raw TCP sockets. Cloudflare blocks those sockets to
   Cloudflare IP ranges, so the tunnel cannot reach every site when it runs on
   Cloudflare. The Workers free plan also limits simultaneous outbound sockets.
@@ -164,6 +169,12 @@ Sites such as Discord reject requests from Cloudflare Workers. Workers VPC
 can send those requests through a Cloudflare Tunnel that runs on a device in
 your network. Discord then sees your network's IP address instead of a
 Cloudflare IP address. Workers VPC is free in beta on all Workers plans.
+
+Without Workers VPC, `discord.com` and `discord.com/login` load: the Worker
+loads blocked `/assets/` files from Discord's static asset hosts (see
+[Relay and tunnel limits](#deploy-on-cloudflare)). Workers VPC is still needed
+for other Discord requests that Discord blocks from Workers, such as account
+registration and attachment downloads.
 
 The Worker uses the tunnel only for Discord domains. Other sites still use the
 normal Cloudflare fetch. If no VPC binding is set, all requests use the normal
@@ -223,12 +234,15 @@ Notes:
   `npx wrangler login` and `npm run deploy`. Your Cloudflare user needs
   Connectivity Directory Admin. GitHub pushes need the build token permission
   above only while the binding is on.
-- Without the VPC binding (the default), Discord stays blocked on Cloudflare
-  Workers. The page shows the blocked-page message with **Open Directly**, and
-  all other sites and GitHub deploys work without the extra permission. If a
-  deploy still fails with error 10196 after you turn the binding off, delete
-  the `VPC_EGRESS` binding in the Worker's **Settings** > **Bindings** in the
-  Cloudflare dashboard, then retry the build.
+- Without the VPC binding (the default), `discord.com` and
+  `discord.com/login` load through the `/assets/` fallback. Other Discord
+  requests, such as account registration and attachment downloads, can still
+  fail. When a page request itself gets `Bad Worker Origin`, the page shows
+  the blocked-page message with **Open Directly**. All other sites and GitHub
+  deploys work without the extra permission. If a deploy still fails with
+  error 10196 after you turn the binding off, delete the `VPC_EGRESS` binding
+  in the Worker's **Settings** > **Bindings** in the Cloudflare dashboard, then
+  retry the build.
 - The proxy relays HTTP and WebSocket requests. Discord voice chat uses UDP,
   so voice chat does not work through the proxy.
 - ChromeOS cannot run `cloudflared` in the browser. Use another device in your
@@ -242,12 +256,15 @@ Notes:
 
 **Sites that block Cloudflare Workers:** Some sites reject requests that come
 from a Cloudflare Worker. Discord is one example: it answers the Worker with
-`400 Bad Worker Origin` for some files and API calls. When the page request
-itself is blocked, Safari shows a message with an **Open Directly** button
-instead of a white page. When only a script or an API call is blocked, the
-loaded page stays visible, but some parts of the site may not work. Local
-`npm run dev` does not send the Worker header, so Discord can load there. To
-send Discord requests through your own network, see
+`400 Bad Worker Origin` for `/assets/` files and some API calls. The Worker
+loads Discord `/assets/` files from `static.discord.com` and
+`static-edge.discord.com` instead, so `discord.com` and `discord.com/login`
+load. Account registration and attachment downloads can still fail without
+Workers VPC. When a page request itself is blocked, Safari shows a message
+with an **Open Directly** button instead of a white page. When only a script
+or an API call is blocked, the loaded page stays visible, but some parts of
+the site may not work. Local `npm run dev` does not send the Worker header, so
+Discord can load there. To send Discord requests through your own network, see
 [Use Workers VPC for Discord](#use-workers-vpc-for-discord).
 
 **Google sign-in:** Google checks the page origin and browser during sign-in.

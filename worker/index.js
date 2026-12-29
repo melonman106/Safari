@@ -25,6 +25,9 @@ const RESPONSE_SKIP = new Set([
 // Some sites (Discord, for one) answer Worker subrequests with this 400.
 const WORKER_BLOCK_PATTERN = /^\s*bad worker origin\s*$/i;
 const BLOCK_BODY_LIMIT = 512;
+// Discord blocks its /assets/ files when the request comes from a Worker, but
+// serves the same files from its static hosts. Retry those requests there.
+const DISCORD_STATIC_HOSTS = ["static.discord.com", "static-edge.discord.com"];
 // Optional Workers VPC Network binding. Add a binding with this name to the
 // Worker to send Discord requests through your Cloudflare Tunnel instead of
 // Cloudflare's shared Worker fetch address. See the README.
@@ -96,6 +99,32 @@ function targetAllowed(target) {
   if (target.type !== "tcp") return false;
   if (!WEB_PORTS.has(target.port)) return false;
   return hostAllowed(normalizeHost(target.host));
+}
+
+function canUseDiscordStatic(target, method) {
+  // Only GET: a HEAD error has no body, so the Worker block cannot be detected.
+  if (method !== "GET") return false;
+  if (!isDiscordHost(target.hostname)) return false;
+  return target.pathname.startsWith("/assets/");
+}
+
+async function fetchDiscordStatic(target, init) {
+  for (const host of DISCORD_STATIC_HOSTS) {
+    const fallbackUrl = new URL(target.href);
+    fallbackUrl.protocol = "https:";
+    fallbackUrl.hostname = host;
+    fallbackUrl.port = "";
+    try {
+      const response = await fetch(fallbackUrl.href, init);
+      if (response.ok) return response;
+      try {
+        await response.body?.cancel();
+      } catch {}
+    } catch {
+      // Try the next static host.
+    }
+  }
+  return null;
 }
 
 function webUrlAllowed(rawUrl) {
@@ -232,6 +261,19 @@ async function handleFetchRelay(request, url, env) {
       } catch {
         relayBody = null;
       }
+    }
+  }
+
+  if (blocked === "worker" && canUseDiscordStatic(target, method)) {
+    const fallback = await fetchDiscordStatic(target, {
+      method,
+      headers: upstreamHeaders,
+      redirect: "manual",
+    });
+    if (fallback) {
+      upstream = fallback;
+      relayBody = upstream.body;
+      blocked = null;
     }
   }
 
