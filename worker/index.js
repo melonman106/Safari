@@ -28,13 +28,8 @@ const BLOCK_BODY_LIMIT = 512;
 // Discord blocks its /assets/ files when the request comes from a Worker, but
 // serves the same files from its static hosts. Retry those requests there.
 const DISCORD_STATIC_HOSTS = ["static.discord.com", "static-edge.discord.com"];
-// Optional Workers VPC Network binding. Add a binding with this name to the
-// Worker to send Discord requests through your Cloudflare Tunnel instead of
-// Cloudflare's shared Worker fetch address. See the README.
-const VPC_BINDING = "VPC_EGRESS";
-// Only these hosts use the VPC tunnel. Other sites stay on Cloudflare fetch,
-// so a public proxy cannot use the tunnel to reach its local network.
-const VPC_HOSTS = [
+// Hosts whose /assets/ files can be loaded from the static hosts above.
+const DISCORD_HOSTS = [
   "discord.com",
   "discord.gg",
   "discordapp.com",
@@ -48,9 +43,6 @@ const VPC_HOSTS = [
   "discordpartygames.com",
   "discord-activities.com",
 ];
-// Used by the /__safari/fetch?vpc=1 check to see if the tunnel answers.
-const VPC_CHECK_URL = "https://discord.com/api/v9/gateway";
-const VPC_CHECK_TIMEOUT_MS = 5000;
 
 function isWispPath(pathname) {
   return pathname === "/wisp" || pathname.startsWith("/wisp/");
@@ -73,40 +65,7 @@ function normalizeHost(host) {
 
 function isDiscordHost(host) {
   const name = normalizeHost(host);
-  return VPC_HOSTS.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
-}
-
-function vpcBinding(env) {
-  const binding = env?.[VPC_BINDING];
-  return binding && typeof binding.fetch === "function" ? binding : null;
-}
-
-async function vpcTunnelStatus(vpc) {
-  if (!vpc) return "no VPC binding";
-  try {
-    const res = await vpc.fetch(VPC_CHECK_URL, {
-      method: "GET",
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(VPC_CHECK_TIMEOUT_MS),
-    });
-    if (res.body) res.body.cancel().catch(() => {});
-    return res.ok ? "connected" : `unexpected HTTP ${res.status}`;
-  } catch {
-    // The tunnel may be offline. Discord requests use the normal fetch then.
-    return "not reachable; Discord uses Cloudflare fetch";
-  }
-}
-
-function relayFetch(env, target, init) {
-  const vpc = vpcBinding(env);
-  if (vpc && isDiscordHost(target.hostname)) {
-    return vpc.fetch(target.href, init).catch(() => {
-      // If the tunnel is down, use the normal Worker fetch so Discord pages
-      // still load. Sign-in is rate-limited again on that path.
-      return fetch(target.href, init);
-    });
-  }
-  return fetch(target.href, init);
+  return DISCORD_HOSTS.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
 }
 
 function hostAllowed(host) {
@@ -202,15 +161,7 @@ function relayError(message, status = 502) {
 
 async function handleFetchRelay(request, url, env) {
   if (request.method === "GET") {
-    const vpc = vpcBinding(env);
-    const lines = [`Safari fetch relay (${vpc ? "VPC binding for Discord hosts" : "Cloudflare fetch"})`];
-    // The app polls the plain endpoint at boot (with ?probe=1), so only test
-    // the tunnel when the page asks for it with ?vpc=1.
-    const vpcParam = url.searchParams.get("vpc");
-    if (vpcParam !== null && vpcParam !== "0" && vpcParam !== "false") {
-      lines.push(`VPC tunnel: ${await vpcTunnelStatus(vpc)}`);
-    }
-    return new Response(`${lines.join("\n")}\n`, {
+    return new Response("Safari fetch relay (Cloudflare fetch)\n", {
       headers: { ...relayHeaders(), "content-type": "text/plain; charset=utf-8" },
     });
   }
@@ -262,7 +213,7 @@ async function handleFetchRelay(request, url, env) {
 
   let upstream;
   try {
-    upstream = await relayFetch(env, target, {
+    upstream = await fetch(target.href, {
       method,
       headers: upstreamHeaders,
       body,

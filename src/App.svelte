@@ -302,7 +302,7 @@
     const qr = event?.detail?.flow === "qr";
     showToast(
       qr
-        ? "Discord is blocking QR sign-in from Cloudflare. Scan the new code, or turn on Workers VPC for Discord."
+        ? "Discord is blocking QR sign-in from Cloudflare. Scan the new code, or select Open Directly."
         : "Discord is blocking email and password sign-in from Cloudflare.",
       8000,
       { action: { label: "Open Directly", run: openDirect }, long: true },
