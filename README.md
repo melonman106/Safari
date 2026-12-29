@@ -173,12 +173,15 @@ Cloudflare IP address. Workers VPC is free in beta on all Workers plans.
 Without Workers VPC, `discord.com` and `discord.com/login` load: the Worker
 loads blocked `/assets/` files from Discord's static asset hosts (see
 [Relay and tunnel limits](#deploy-on-cloudflare)). Email and password sign-in
-does not work without Workers VPC: Discord rate-limits those requests from
-Cloudflare Workers' shared address (see [Limits](#limits)). Safari then shows
-a message with **Open Directly**. The QR code sign-in connects through a
-WebSocket to Discord, but a full scan was not tested through the proxy.
-Workers VPC is also needed for other Discord requests that Discord blocks
-from Workers, such as account registration and attachment downloads.
+does not work without Workers VPC, and QR code sign-in can fail at the last
+step. Discord rate-limits those requests from Cloudflare Workers' shared
+address (see [Limits](#limits)). Safari shows a message with **Open Directly**
+when it sees that rate limit. The QR code shows on `discord.com/login` in a
+desktop-width browser window; a narrow window hides it. The phone contacts
+Discord directly, but the browser's ticket exchange gets `429` on some
+attempts and the QR code then shows a new code. Workers VPC is also needed for
+other Discord requests that Discord blocks from Workers, such as account
+registration and attachment downloads.
 
 The Worker uses the tunnel only for Discord domains. Other sites still use the
 normal Cloudflare fetch. If no VPC binding is set, all requests use the normal
@@ -242,14 +245,14 @@ Notes:
   above only while the binding is on.
 - Without the VPC binding (the default), `discord.com` and
   `discord.com/login` load through the `/assets/` fallback, but Discord
-  rate-limits email and password sign-in. Other Discord requests, such as
-  account registration and attachment downloads, can also fail. When a page
-  request itself gets `Bad Worker Origin`, the page shows the blocked-page
-  message with **Open Directly**. All other sites and GitHub deploys work
-  without the extra permission. If a deploy still fails with error 10196
-  after you turn the binding off, delete the `VPC_EGRESS` binding in the
-  Worker's **Settings** > **Bindings** in the Cloudflare dashboard, then retry
-  the build.
+  rate-limits sign-in, including the QR code ticket exchange. Other Discord
+  requests, such as account registration and attachment downloads, can also
+  fail. When a page request itself gets `Bad Worker Origin`, the page shows
+  the blocked-page message with **Open Directly**. All other sites and GitHub
+  deploys work without the extra permission. If a deploy still fails with
+  error 10196 after you turn the binding off, delete the `VPC_EGRESS` binding
+  in the Worker's **Settings** > **Bindings** in the Cloudflare dashboard, then
+  retry the build.
 - The proxy relays HTTP and WebSocket requests. Discord voice chat uses UDP,
   so voice chat does not work through the proxy.
 - ChromeOS cannot run `cloudflared` in the browser. Use another device in your
@@ -264,19 +267,21 @@ Notes:
 **Sites that block Cloudflare Workers:** Some sites reject requests that come
 from a Cloudflare Worker. Discord is one example: it answers the Worker with
 `400 Bad Worker Origin` for `/assets/` files and some API calls, and it
-rate-limits sign-in requests (`/api/v9/auth/login`, `/api/v9/auth/register`)
-from Cloudflare Workers' shared address with `429` and Cloudflare error 1015.
-The Worker loads Discord `/assets/` files from `static.discord.com` and
-`static-edge.discord.com` instead, so `discord.com` and `discord.com/login`
-load. Email and password sign-in does not work without Workers VPC; when
-Discord rate-limits it, Safari shows a message with an **Open Directly**
-button. Account registration and attachment downloads can also fail without
-Workers VPC. When a page request itself is blocked, Safari shows a message
-with an **Open Directly** button instead of a white page. When only a script
-or an API call is blocked, the loaded page stays visible, but some parts of
-the site may not work. Local `npm run dev` does not send the Worker header,
-so Discord can load there. To send Discord requests through your own network,
-see [Use Workers VPC for Discord](#use-workers-vpc-for-discord).
+rate-limits sign-in requests (`/api/v9/auth/login` and the QR ticket exchange
+`/api/v9/users/@me/remote-auth/login`) from Cloudflare Workers' shared address
+with `429` and Cloudflare error 1015. The Worker loads Discord `/assets/`
+files from `static.discord.com` and `static-edge.discord.com` instead, so
+`discord.com` and `discord.com/login` load. Email and password sign-in does
+not work without Workers VPC, and QR code sign-in can fail at the last step
+when Discord rate-limits the ticket exchange; the QR code then shows a new
+code, and Safari shows a message with an **Open Directly** button when it sees
+that rate limit. Account registration and attachment downloads can also fail
+without Workers VPC. When a page request itself is blocked, Safari shows a
+message with an **Open Directly** button instead of a white page. When only a
+script or an API call is blocked, the loaded page stays visible, but some
+parts of the site may not work. Local `npm run dev` does not send the Worker
+header, so Discord can load there. To send Discord requests through your own
+network, see [Use Workers VPC for Discord](#use-workers-vpc-for-discord).
 
 **Google sign-in:** Google checks the page origin and browser during sign-in.
 The proxy turns off the browser's FedCM sign-in path in pages and keeps
