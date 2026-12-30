@@ -28,13 +28,8 @@ const BLOCK_BODY_LIMIT = 512;
 // Discord blocks its /assets/ files when the request comes from a Worker, but
 // serves the same files from its static hosts. Retry those requests there.
 const DISCORD_STATIC_HOSTS = ["static.discord.com", "static-edge.discord.com"];
-// Optional Workers VPC Network binding. Add a binding with this name to the
-// Worker to send Discord requests through your Cloudflare Tunnel instead of
-// Cloudflare's shared Worker fetch address. See the README.
-const VPC_BINDING = "VPC_EGRESS";
-// Only these hosts use the VPC tunnel. Other sites stay on Cloudflare fetch,
-// so a public proxy cannot use the tunnel to reach its local network.
-const VPC_HOSTS = [
+// Hosts whose /assets/ files can be loaded from the static hosts above.
+const DISCORD_HOSTS = [
   "discord.com",
   "discord.gg",
   "discordapp.com",
@@ -70,24 +65,7 @@ function normalizeHost(host) {
 
 function isDiscordHost(host) {
   const name = normalizeHost(host);
-  return VPC_HOSTS.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
-}
-
-function vpcBinding(env) {
-  const binding = env?.[VPC_BINDING];
-  return binding && typeof binding.fetch === "function" ? binding : null;
-}
-
-function relayFetch(env, target, init) {
-  const vpc = vpcBinding(env);
-  if (vpc && isDiscordHost(target.hostname)) {
-    return vpc.fetch(target.href, init).catch(() => {
-      // If the tunnel is down, use the normal Worker fetch so Discord pages
-      // still load. Sign-in is rate-limited again on that path.
-      return fetch(target.href, init);
-    });
-  }
-  return fetch(target.href, init);
+  return DISCORD_HOSTS.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
 }
 
 function hostAllowed(host) {
@@ -183,8 +161,7 @@ function relayError(message, status = 502) {
 
 async function handleFetchRelay(request, url, env) {
   if (request.method === "GET") {
-    const mode = vpcBinding(env) ? "VPC binding for Discord hosts" : "Cloudflare fetch";
-    return new Response(`Safari fetch relay (${mode})\n`, {
+    return new Response("Safari fetch relay (Cloudflare fetch)\n", {
       headers: { ...relayHeaders(), "content-type": "text/plain; charset=utf-8" },
     });
   }
@@ -236,7 +213,7 @@ async function handleFetchRelay(request, url, env) {
 
   let upstream;
   try {
-    upstream = await relayFetch(env, target, {
+    upstream = await fetch(target.href, {
       method,
       headers: upstreamHeaders,
       body,
@@ -349,11 +326,11 @@ function handleWebSocketRelay(request, url, env) {
 
   const [client, server] = Object.values(new WebSocketPair());
   server.accept();
-  bridgeWebSocket(server, env);
+  bridgeWebSocket(server);
   return new Response(null, { status: 101, webSocket: client });
 }
 
-function bridgeWebSocket(client, env) {
+function bridgeWebSocket(client) {
   let upstream = null;
   let closed = false;
   let handshake = true;
@@ -471,7 +448,7 @@ function bridgeWebSocket(client, env) {
 
     let response;
     try {
-      response = await relayFetch(env, upstreamUrl, {
+      response = await fetch(upstreamUrl.href, {
         method: "GET",
         headers,
         redirect: "manual",
