@@ -326,11 +326,11 @@ function handleWebSocketRelay(request, url, env) {
 
   const [client, server] = Object.values(new WebSocketPair());
   server.accept();
-  bridgeWebSocket(server, env);
+  bridgeWebSocket(server);
   return new Response(null, { status: 101, webSocket: client });
 }
 
-function bridgeWebSocket(client, env) {
+function bridgeWebSocket(client) {
   let upstream = null;
   let closed = false;
   let handshake = true;
@@ -448,7 +448,7 @@ function bridgeWebSocket(client, env) {
 
     let response;
     try {
-      response = await relayFetch(env, upstreamUrl, {
+      response = await fetch(upstreamUrl.href, {
         method: "GET",
         headers,
         redirect: "manual",

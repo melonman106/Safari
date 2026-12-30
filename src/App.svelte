@@ -44,6 +44,7 @@
   import { openCastPanel } from "./lib/cast-panel.js";
 
   const READING_KEY = "safari-proxy:reading-list";
+  const SESSION_KEY = "safari-proxy:session-open";
   const wispUrl =
     import.meta.env.VITE_WISP_URL ||
     (typeof location !== "undefined"
@@ -53,6 +54,37 @@
   function makeId() {
     return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
+
+  // A new app tab starts on the Start Page. History stays saved, but old tabs
+  // are not reopened. Reloading in the same tab keeps the current tabs, and a
+  // site data import keeps its imported tabs.
+  function prepareSessionTabs() {
+    try {
+      if (sessionStorage.getItem(SESSION_KEY)) return;
+      sessionStorage.setItem(SESSION_KEY, "1");
+      if (sessionStorage.getItem(IMPORT_NOTE_KEY)) return;
+      const raw = JSON.parse(localStorage.getItem("chemical:tabs") || "null");
+      if (!raw || !Array.isArray(raw.tabs) || !raw.tabs.length) return;
+      const tab = {
+        id: makeId(),
+        title: "New Tab",
+        url: "",
+        favicon: "",
+        pinned: false,
+        history: [""],
+        historyIndex: 0,
+      };
+      const history = Array.isArray(raw.history) ? raw.history : [];
+      localStorage.setItem(
+        "chemical:tabs",
+        JSON.stringify({ activeId: tab.id, tabs: [tab], history }),
+      );
+    } catch {
+      // Keep the saved tabs when storage is unavailable.
+    }
+  }
+
+  prepareSessionTabs();
 
   function loadReadingList() {
     if (typeof localStorage === "undefined") return [];
@@ -174,6 +206,8 @@
     window.addEventListener("safari-signin-blocked", handleSignInBlocked);
     window.addEventListener("safari-popup-blocked", handlePopupBlocked);
     window.__safariShell = true;
+    // Ask the browser to keep site data and the proxy cache between visits.
+    navigator.storage?.persist?.().catch(() => {});
     darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (darkQuery) {
       systemDark = darkQuery.matches;
@@ -1970,7 +2004,7 @@
 
     <main class="workspace" inert={settingsOpen || undefined}>
       <div class="viewport">
-        <TabFrame class="frames" onload={handleFrameLoad} />
+        <TabFrame class="frames" cache={true} onload={handleFrameLoad} />
 
         {#if navError}
           <div class="nav-error" role="alert">
